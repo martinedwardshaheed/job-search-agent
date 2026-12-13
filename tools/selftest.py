@@ -73,6 +73,12 @@ def main():
         except Exception as e:  # noqa: BLE001
             check("claude mcp list", False, f"could not run it: {e}", required=False)
 
+    r = run([PY, "tools/sync_codex.py", "--check"])
+    check("Codex config in sync with .claude/ (AGENTS.md, .codex/agents, .agents/skills)",
+          r.returncode == 0 and (REPO / "AGENTS.md").exists(), "python tools/sync_codex.py")
+    check("Codex CLI on PATH (optional, only for Codex users)", shutil.which("codex") is not None,
+          "optional; see README → Using OpenAI Codex", required=False)
+
     skills_dirs = [REPO / ".agents" / "skills", REPO / ".claude" / "skills", Path.home() / ".claude" / "skills"]
     has_resume_skills = any((d / "resume-tailor").exists() for d in skills_dirs)
     check("ResumeSkills installed (resume-tailor etc.)", has_resume_skills,

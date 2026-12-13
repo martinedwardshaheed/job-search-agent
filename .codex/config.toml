@@ -1,0 +1,17 @@
+# Project configuration for OpenAI Codex (loaded when you trust this folder).
+# Claude Code users can ignore this file; their equivalent is .mcp.json.
+
+# The browser the agents drive (same server Claude Code uses).
+# To use your own Chrome/Edge instead, add "--extension" to args.
+# Windows: if Codex can't start it, use  command = "cmd"  and
+#          args = ["/c", "npx", "-y", "@playwright/mcp@latest"]
+[mcp_servers.playwright]
+command = "npx"
+args = ["-y", "@playwright/mcp@latest"]
+startup_timeout_sec = 120
+
+# Subagents: CVs can be built in parallel, but browser work (applying, LinkedIn,
+# inbox) must run one agent at a time: AGENTS.md enforces that.
+[agents]
+max_threads = 4
+max_depth = 1

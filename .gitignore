@@ -22,10 +22,32 @@ credentials*
 *.jpeg
 !docs/img/*.png
 
-# Third-party skills installed during setup (npx skills add ...).
-# The installer puts them in .agents/skills/ and links each one into
-# .claude/skills/<name>. Our own skills in .claude/skills/ ARE committed.
-.agents/
+# Third-party skills installed during setup (npx skills install ...).
+# The installer puts them in .agents/skills/ and (for Claude Code) links each
+# one into .claude/skills/<name>. This repo's OWN skills live in both folders
+# (.agents/skills/ = generated Codex copies) and ARE committed.
+.agents/skills/academic-cv-builder
+.agents/skills/application-form-filler
+.agents/skills/career-changer-translator
+.agents/skills/cold-email-writer
+.agents/skills/cover-letter-generator
+.agents/skills/creative-portfolio-resume
+.agents/skills/executive-resume-writer
+.agents/skills/interview-prep-generator
+.agents/skills/job-description-analyzer
+.agents/skills/linkedin-profile-optimizer
+.agents/skills/offer-comparison-analyzer
+.agents/skills/portfolio-case-study-writer
+.agents/skills/reference-list-builder
+.agents/skills/resume-ats-optimizer
+.agents/skills/resume-bullet-writer
+.agents/skills/resume-formatter
+.agents/skills/resume-quantifier
+.agents/skills/resume-section-builder
+.agents/skills/resume-tailor
+.agents/skills/resume-version-manager
+.agents/skills/salary-negotiation-prep
+.agents/skills/tech-resume-optimizer
 .claude/skills/academic-cv-builder
 .claude/skills/application-form-filler
 .claude/skills/career-changer-translator
