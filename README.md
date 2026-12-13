@@ -375,6 +375,19 @@ candidate/                YOUR data, created by /onboard, never committed
 | Arabic (or other non-Latin) CV won't convert | Install LibreOffice. The built-in PDF fonts can't draw those scripts, so the converter stops rather than produce empty boxes. |
 | `build_cv.py` says `REFUSED` | Working as intended: a title, bullet or number isn't in `profile.yaml`. Add the verified fact to the profile (with the candidate) or change the variant. |
 
+### Reporting a problem
+
+If something isn't covered above:
+
+1. Run `python tools/selftest.py` and copy its output. It often shows the cause.
+2. Open **[New issue](https://github.com/martinedwardshaheed/job-search-agent/issues/new/choose)**
+   → **Problem or bug** (needs a free GitHub account).
+3. Fill in the form: which tool, which step, what you expected, what happened, and
+   the error text.
+4. **Issues are public.** Remove your name, email, phone, CV content, passwords and
+   any screenshot of a personal page before posting. Never attach anything from
+   your `candidate/` folder.
+
 ---
 
 ## Using OpenAI Codex instead of Claude Code
