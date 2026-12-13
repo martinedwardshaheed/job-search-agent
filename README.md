@@ -1,0 +1,338 @@
+# Job Search Agent
+
+A team of AI agents, run in [Claude Code](https://docs.anthropic.com/en/docs/claude-code),
+that runs a job search for one candidate. It finds and honestly scores live roles,
+tailors CVs and cover letters from verified facts only, applies, networks with
+recruiters, chases follow-ups, keeps the pipeline honest and coaches the
+candidate through assessments and interviews.
+
+It was built from a real, months-long job campaign in the Gulf. The rules here
+are the ones that campaign learned the hard way. It now supports any market:
+packs for the **Gulf, Egypt, Europe and the UK** ship with it, and the agent
+researches and builds a pack for any other market you target.
+
+**You stay in control.** During onboarding you choose how much the agents may do
+on their own, from "ask me before every action" to "apply within my rules and tell
+me afterwards". Some rules can never be switched off: nothing is ever fabricated,
+no assessment is ever taken for you, no CAPTCHA is solved for you, and nothing is paid.
+
+---
+
+## Contents
+
+1. [What it does](#what-it-does)
+2. [Setup (step by step)](#setup)
+3. [First run: onboarding](#first-run-onboarding)
+4. [Daily use](#daily-use)
+5. [Guardrails: how much the agent does on its own](#guardrails)
+6. [Markets](#markets)
+7. [Privacy and safety](#privacy-and-safety)
+8. [Repository map](#repository-map)
+9. [Troubleshooting](#troubleshooting)
+10. [Credits and licence](#credits-and-licence)
+
+---
+
+## What it does
+
+| Command | What happens |
+|---|---|
+| `/onboard` | Interviews you, turns your CV into a verified profile, sets your targets, markets and guardrails, connects email/LinkedIn the way you choose, builds your neutral CV. |
+| `/job-search` | **One orchestrated cycle:** inbox → sweep & score → shortlist → tailored CV + letter → apply → outreach → follow-ups → tracker + report. It stops wherever your guardrails say to ask. |
+| `/loop /job-search` | Keeps the search moving through the day at its own pace; resumes after your approvals. |
+| `/today` | Your personal briefing: deadlines from your inbox first, then what *you* need to do, then a study block aimed at the gaps that actually cost you roles. |
+| `/inbox` | Reads job mail (confirmations, rejections, replies, invitations) and updates the tracker. |
+| `/follow-ups` | Drafts and sends day-5/day-12 follow-ups; marks day-21 silences. |
+| `/weekly-review` | Numbers first: reply rate by channel and market, recurring gaps, and an honest verdict on whether your positioning works. |
+| `/prep <company>` | Interview pack or take-home assignment support (with options *you* choose). |
+| `/new-market <id>` | Researches and adds a new market (e.g. `europe-de`, `gulf-sa`, `canada`). |
+| `/guardrails` | Shows or changes what the agents may do without asking. |
+
+Behind the commands are eight specialist agents (`.claude/agents/`): **job-scout**,
+**cv-tailor**, **application-agent**, **outreach-agent**, **pipeline-analyst**,
+**career-coach**, **interview-coach**, **market-researcher**. How they fit together:
+[`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md).
+
+---
+
+## Setup
+
+About 30–45 minutes, once. Commands are shown for **Windows (PowerShell)** and
+**macOS/Linux (Terminal)** where they differ.
+
+### 1. Install the prerequisites
+
+| Tool | Why | Get it |
+|---|---|---|
+| **Git** | to download (clone) this repository | [git-scm.com](https://git-scm.com/downloads) |
+| **Python 3.10+** | builds and checks CVs, runs the tracker | [python.org](https://www.python.org/downloads/) (Windows: tick "Add Python to PATH") |
+| **Node.js 18+** | runs the browser automation and the skills installer | [nodejs.org](https://nodejs.org/) (LTS) |
+| **Google Chrome** | the browser the agents drive | [google.com/chrome](https://www.google.com/chrome/) |
+| **Claude Code** | the agent runtime (needs a Claude subscription or API key) | see below |
+
+Install Claude Code:
+
+```powershell
+# Windows (PowerShell)
+irm https://claude.ai/install.ps1 | iex
+```
+```bash
+# macOS / Linux
+curl -fsSL https://claude.ai/install.sh | bash
+```
+(Alternative on any system: `npm install -g @anthropic-ai/claude-code`.)
+Check the [Claude Code docs](https://docs.anthropic.com/en/docs/claude-code) if
+the installer has changed.
+
+Optional: **LibreOffice** ([libreoffice.org](https://www.libreoffice.org/)). Needed
+if you want to keep your own CV design (onboarding step 6) **or** produce documents
+in a non-Latin script such as Arabic. The built-in PDF fonts only cover
+English/Western European characters.
+
+### 2. Download this repository
+
+```bash
+git clone https://github.com/martinedwardshaheed/job-search-agent.git
+cd job-search-agent
+```
+
+### 3. Install the Python packages
+
+```bash
+python -m pip install -r tools/requirements.txt
+```
+(macOS/Linux may need `python3` instead of `python`.)
+
+### 4. Install the resume skills (third-party, free)
+
+The CV, cover-letter, ATS and interview skills come from
+[Paramchoudhary/ResumeSkills](https://github.com/Paramchoudhary/ResumeSkills).
+Run this **inside the repository folder**:
+
+```bash
+npx skills add Paramchoudhary/ResumeSkills
+```
+They install into `.agents/skills/` and are linked into `.claude/skills/`. Both
+are ignored by git, so you don't commit someone else's code. `skills-lock.json` records the
+versions this repo was built against.
+
+### 5. Start Claude Code in the folder
+
+```bash
+claude
+```
+
+- When asked whether to trust this folder, say **yes**.
+- When asked to approve the **project MCP server "playwright"** (from `.mcp.json`),
+  approve it. That's the browser the agents use. If you missed the prompt:
+  `claude mcp add playwright -- npx -y @playwright/mcp@latest`
+
+### 6. Add the document skills (inside Claude Code)
+
+Type these **in Claude Code** (they are slash commands, not terminal commands):
+
+```
+/plugin marketplace add anthropics/skills
+/plugin install document-skills@anthropic-agent-skills
+```
+They let the agents read and write Word, PDF, PowerPoint and Excel files. Then
+restart Claude Code (`/exit`, then `claude`).
+
+### 7. Optional: email and LinkedIn connections
+
+You'll choose these during onboarding; set up only what you'll use.
+
+- **Email through the browser (default, works with any webmail):** nothing to
+  install. During onboarding the agent opens your webmail and *you* log in.
+- **Email through a connector:** if you use Claude with a Gmail or Outlook
+  connector (claude.ai → Settings → Connectors), Claude Code signed in with the
+  same account can use it. Check with `/mcp` inside Claude Code.
+- **LinkedIn through the browser (default):** you log in during onboarding.
+- **LinkedIn MCP server (optional):** gives the agents structured LinkedIn search
+  and messaging. ⚠️ Automated LinkedIn activity can get an account **restricted**.
+  The agents pace themselves (~20 connection requests and ~25 messages a day), but
+  the risk is yours. Needs [uv](https://docs.astral.sh/uv/):
+  ```bash
+  uvx mcp-server-linkedin@latest --login     # sign in as the CANDIDATE
+  claude mcp add linkedin -- uvx mcp-server-linkedin@latest
+  ```
+  If the login later fails with *"Another LinkedIn MCP client is using the
+  browser"*, close Claude Code (it holds the browser profile), then run the
+  `--login` command again.
+
+### 8. Check everything
+
+In the terminal, in the repository folder:
+
+```bash
+python tools/selftest.py
+```
+
+It checks the prerequisites, then builds, converts and verifies a CV for a
+**fictional** sample candidate, confirms the builder refuses an invented fact, and
+tests the tracker. Fix anything marked `FAIL` (it prints the fix). `WARN` items
+are optional.
+
+### 9. Onboard
+
+In Claude Code: **`/onboard`**. See the next section.
+
+---
+
+## First run: onboarding
+
+`/onboard` takes 30–45 minutes and can be paused (`/onboard resume`). It asks;
+it doesn't assume.
+
+1. **Your CV and documents** → put them in `candidate/inputs/`. The agent drafts
+   your profile and **confirms every section with you**: dates, numbers, language
+   levels, right to work.
+2. **Your gaps.** You agree honest standard answers for things you don't have
+   (e.g. "budget ownership: No"). They are used identically with every employer.
+3. **What you want:** markets, cities and work arrangements, roles, seniority,
+   salary floor, industries, companies to target or exclude, document languages.
+4. **Market packs:** existing packs are checked; new markets are researched.
+5. **Connections:** how the agents read your email and use LinkedIn (browser,
+   connector/MCP, or not at all). You do every login yourself.
+6. **Guardrails:** how much the agents may do without asking (next section).
+7. **Your CV engine:** a clean generated template, or your own Word design. Then
+   your employer-neutral CV is built and you approve it.
+
+Everything personal is written to `candidate/`, which is **never committed to git**.
+
+---
+
+## Daily use
+
+The simplest day:
+
+```
+/today                 ← what's due for you (inbox first)
+/job-search            ← one full cycle; approve what it shows you
+```
+
+Or let it run:
+
+```
+/loop /job-search      ← self-paced: continues after each of your approvals
+```
+
+Approvals are plain replies: `approve 1,3`, `skip 2`, or an edit ("make the
+summary shorter"). Weekly: `/weekly-review`. Before an interview:
+`/prep <company>`.
+
+---
+
+## Guardrails
+
+Chosen during onboarding, changed any time with `/guardrails`
+(e.g. "switch to autopilot", "pause outreach until Monday"). Stored in
+`candidate/guardrails.yaml`.
+
+| Mode | What the agents do |
+|---|---|
+| **Approve each phase** *(default)* | Research freely; stop for your OK on the shortlist, the documents, each submission and each message/email. |
+| **Autopilot** | Apply to anything that passes your rules, score floor and daily limits, then report. Best after a few supervised runs. |
+| **Approve every action** | Ask before every external action, even searches on logged-in sites. |
+
+You can also set per-phase approvals, daily limits (applications, LinkedIn
+connects/messages), the minimum match score (default 70), allowed channels
+(company portal first; Easy Apply never/fallback/allowed), who sends email
+(you or the agent), pause dates (holidays, travel), and **your own rules in plain
+words** ("never apply to the same company twice in 30 days").
+
+**Always on, in every mode:** no fabrication · never sits an assessment or opens
+an assessment link · never solves a CAPTCHA/OTP · never pays or sends ID before an
+offer · stops on platform warnings · consistent answers across employers.
+
+Claude Code's own permission prompts are a second safety layer. The shared
+`.claude/settings.json` pre-allows only read-only browser actions and the repo's
+own scripts. For a smoother autopilot you can allow more in your personal
+`.claude/settings.local.json` (not committed).
+
+---
+
+## Markets
+
+| Pack | Covers | Depth |
+|---|---|---|
+| `gulf` | UAE, KSA, Qatar, Kuwait, Bahrain, Oman | **Field-tested** in a real UAE campaign; the other GCC countries are thinner |
+| `egypt` | Egypt | General knowledge; refreshed at onboarding |
+| `europe` | EU/EEA shared rules + country notes | Builds country packs (`europe-de`, `europe-fr`, …) on demand |
+| `uk` | United Kingdom | General knowledge; refreshed at onboarding |
+| *anything else* | `/new-market <id>` | Researched with sources, from `markets/_TEMPLATE.md` |
+
+Each pack covers work authorisation (including nationals-only signals), ranked job
+sources, search tactics and title vocabulary, CV conventions (photo, length,
+personal details), salary quoting, working week and holidays, scam signals and
+reply-rate expectations. Items that change often are marked **(verify)** and
+re-checked by the market researcher.
+
+A candidate can target several markets at once. Documents can be written in any
+language the candidate declares (e.g. Arabic, French, German); the agent writes
+in the language of the posting and never raises a language level.
+
+---
+
+## Privacy and safety
+
+- **Your data stays on your machine.** `candidate/`, `.env`, screenshots, browser
+  profiles and generated documents are all in `.gitignore`. Check `git status`
+  before any commit; it must never list `candidate/`.
+- **No passwords in files.** You log in yourself in the agent's browser; sessions
+  stay in the browser profile.
+- **Platform rules.** Some sites restrict automated use in their terms of service.
+  You are responsible for how you use this on each site. The defaults are
+  deliberately paced and approval-based.
+- **Honesty is built in, not optional.** `tools/build_cv.py` refuses a CV that
+  claims a title you never held, a bullet that isn't in your profile, or a number
+  that isn't in your profile; `tools/verify_cv.py` blocks leaked employer names,
+  placeholders, "present" end dates when you're not employed, and gap words you
+  can't defend.
+
+---
+
+## Repository map
+
+```
+CLAUDE.md                 rules every session follows (non-negotiables, guardrail logic)
+.claude/agents/           the 8 specialist agents
+.claude/skills/           the slash commands (/onboard, /job-search, /today, …)
+.claude/settings.json     shared, conservative tool permissions
+.mcp.json                 the browser (Playwright MCP) for this project
+markets/                  market packs + _TEMPLATE.md
+playbooks/                proven methods: screening, platform quirks, documents,
+                          outreach, pipeline maths, assessments & interviews
+templates/                blank profile, guardrails, targets, tracker, lessons, CV settings
+tools/                    build_cv · docx_to_pdf · verify_cv · tracker · init_candidate · selftest
+examples/sample-candidate a FICTIONAL candidate for testing and as a worked example
+docs/ORCHESTRATION.md     how the pipeline, gates and loops fit together
+candidate/                YOUR data, created by /onboard, never committed
+```
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `selftest` says ResumeSkills missing | Run `npx skills add Paramchoudhary/ResumeSkills` **inside** the repo folder. |
+| Agents say the browser tools don't exist | `/mcp` in Claude Code → approve/enable `playwright`; restart Claude Code. |
+| Browser opens but isn't logged in | Log in yourself in that browser window; sessions persist in its profile. |
+| A form "won't submit" | Usually an overlay, cookie panel or CAPTCHA: see `playbooks/platform-quirks.md`. |
+| LinkedIn MCP login fails | Close Claude Code, re-run the `--login` command, then reopen. |
+| Own-layout CV PDF loses its design | Install LibreOffice; `docx_to_pdf.py` uses it automatically for own-layout CVs. |
+| Arabic (or other non-Latin) CV won't convert | Install LibreOffice. The built-in PDF fonts can't draw those scripts, so the converter stops rather than produce empty boxes. |
+| `build_cv.py` says `REFUSED` | Working as intended: a title, bullet or number isn't in `profile.yaml`. Add the verified fact to the profile (with the candidate) or change the variant. |
+
+---
+
+## Credits and licence
+
+- Resume skills: [Paramchoudhary/ResumeSkills](https://github.com/Paramchoudhary/ResumeSkills) (installed at setup, not redistributed).
+- Document skills: [anthropics/skills](https://github.com/anthropics/skills).
+- Browser automation: [Playwright MCP](https://github.com/microsoft/playwright-mcp).
+- Optional LinkedIn server: `mcp-server-linkedin` (third-party, installed at setup).
+
+Released under the [MIT Licence](LICENSE). Contributions are welcome. Market packs
+in particular: copy `markets/_TEMPLATE.md`, cite your sources, and open a pull request.

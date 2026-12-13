@@ -1,0 +1,110 @@
+# ===================================================================
+# candidate/profile.yaml — the ONLY source of facts the agents may use.
+# Filled by /onboard from the candidate's CV and answers, then confirmed
+# by the candidate line by line. If it is not in here, it does not go on
+# a CV, a form or a message.
+# ===================================================================
+
+identity:
+  full_name: ""            # full legal name, exactly as on passport/ID
+  cv_name: ""              # name as printed on the CV header (often = full_name)
+  email: ""
+  phone: ""                # with country code, e.g. +971 50 000 0000
+  city: ""
+  country: ""
+  nationality: ""
+  linkedin_url: ""
+  portfolio_url: ""
+
+# One entry per country where the candidate can legally work.
+work_authorization:
+  - country: ""
+    status: ""             # citizen | permanent_resident | family_visa | work_permit | needs_sponsorship
+    valid_until: ""        # YYYY-MM-DD or "" if not applicable
+    sponsorship_required: false
+    note: ""               # e.g. "spouse visa, no employer sponsorship needed"
+
+availability:
+  currently_employed: false
+  last_day_of_work: ""     # YYYY-MM if not employed
+  notice_period: ""        # e.g. "immediate", "1 month"
+  available_from: ""
+
+languages:                 # never upgrade a level; use the candidate's own words
+  - language: ""
+    level: ""              # native | fluent | professional | working | basic
+
+# Titles the candidate may truthfully lead with on a CV title line.
+lead_titles: []
+# Titles the candidate has NEVER held and must never be presented as having held.
+never_claim_titles: []
+
+experience:                # newest first
+  - employer: ""
+    employer_description: ""   # one line: what the company is, for unknown brands
+    title: ""
+    location: ""
+    start: ""              # YYYY-MM
+    end: ""                # YYYY-MM or "present"
+    bullets: []            # verified achievements; numbers only if the candidate confirmed them
+    tools: []
+
+education:
+  - degree: ""
+    institution: ""
+    location: ""
+    start_year: ""
+    end_year: ""
+    grade: ""
+    notes: ""
+
+certifications:
+  - name: ""
+    issuer: ""
+    credential_id: ""
+    issued: ""             # YYYY-MM
+    expires: ""            # YYYY-MM or ""
+
+awards: []
+
+skills:                    # category -> list; only skills the candidate can defend in an interview
+  tools: []
+  methods: []
+  domains: []
+
+# Canonical computed figures. Use these EXACT figures everywhere so documents never drift.
+tenure_statements: []      # e.g. "3 years 9 months in dedicated PMO roles (Feb 2022 – Nov 2025)"
+
+# Declared gaps and the standard answer for each, the same everywhere.
+gaps: []
+#  - topic: "Budget ownership"
+#    answer: "No. I have tracked and reported against budgets but have not owned one."
+#    screener_answer: "No"        # what to put in a yes/no or years field
+#    keywords: ["budget owner", "P&L", "cost centre"]   # words in a JD that trigger this gap
+
+salary:
+  currency: ""             # AED, EGP, EUR, GBP ...
+  period: "month"          # month | year
+  last_salary: ""          # digits only; "" if the candidate prefers not to disclose
+  ask_min: ""
+  ask_max: ""
+  single_number: ""        # used when a form forces one figure
+  locked_quotes: []        # figures already sent to specific employers: keep using them
+#  - employer: "Example Co"
+#    figure: "16000"
+
+references: []             # only people who agreed to be referees
+#  - name: ""
+#    relationship: ""
+#    contact: ""
+
+# Never printed on a CV unless the market pack AND the candidate say so.
+private:
+  date_of_birth: ""
+  gender: ""
+  marital_status: ""
+  photo_path: ""           # e.g. candidate/inputs/photo.jpg
+  id_documents_note: "Never send ID or passport before a written offer."
+
+# Everything the agents must know but must not volunteer (sensitive context).
+notes_for_agents: []

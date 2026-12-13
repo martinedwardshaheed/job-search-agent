@@ -1,0 +1,68 @@
+# ---------------------------------------------------------------
+# Everything personal stays on the candidate's machine.
+# The candidate/ folder holds the CV, profile, guardrails, tracker,
+# applications, outreach logs and credentials. NEVER commit it.
+# ---------------------------------------------------------------
+candidate/
+candidate-*/
+
+# Secrets and local settings
+.env
+.env.*
+*.pem
+*.key
+credentials*
+.claude/settings.local.json
+
+# Browser automation artefacts (screenshots, page snapshots, profiles)
+.playwright-mcp/
+.pw-*/
+*.png
+*.jpg
+*.jpeg
+!docs/img/*.png
+
+# Third-party skills installed during setup (npx skills add ...).
+# The installer puts them in .agents/skills/ and links each one into
+# .claude/skills/<name>. Our own skills in .claude/skills/ ARE committed.
+.agents/
+.claude/skills/academic-cv-builder
+.claude/skills/application-form-filler
+.claude/skills/career-changer-translator
+.claude/skills/cold-email-writer
+.claude/skills/cover-letter-generator
+.claude/skills/creative-portfolio-resume
+.claude/skills/executive-resume-writer
+.claude/skills/interview-prep-generator
+.claude/skills/job-description-analyzer
+.claude/skills/linkedin-profile-optimizer
+.claude/skills/offer-comparison-analyzer
+.claude/skills/portfolio-case-study-writer
+.claude/skills/reference-list-builder
+.claude/skills/resume-ats-optimizer
+.claude/skills/resume-bullet-writer
+.claude/skills/resume-formatter
+.claude/skills/resume-quantifier
+.claude/skills/resume-section-builder
+.claude/skills/resume-tailor
+.claude/skills/resume-version-manager
+.claude/skills/salary-negotiation-prep
+.claude/skills/tech-resume-optimizer
+
+# Generated documents
+*.docx
+*.pdf
+!examples/**/*.pdf
+~$*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

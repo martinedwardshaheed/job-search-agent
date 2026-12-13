@@ -1,0 +1,116 @@
+# FICTIONAL candidate used for testing (tools/selftest.py) and as a worked example.
+# Every name, employer and number here is invented. Northwind and Contoso are
+# fictional companies.
+
+identity:
+  full_name: "Alex Sample Rivera"
+  cv_name: "ALEX SAMPLE RIVERA"
+  email: "alex.sample@example.com"
+  phone: "+971 50 000 0000"
+  city: "Dubai"
+  country: "United Arab Emirates"
+  nationality: "Exampleland"
+  linkedin_url: "linkedin.com/in/alex-sample-example"
+  portfolio_url: ""
+
+work_authorization:
+  - country: "United Arab Emirates"
+    status: "family_visa"
+    valid_until: "2028-06-30"
+    sponsorship_required: false
+    note: "Dubai-based on a family visa: no sponsorship required"
+
+availability:
+  currently_employed: false
+  last_day_of_work: "2025-09"
+  notice_period: "immediate"
+  available_from: "immediately"
+
+languages:
+  - {language: "English", level: "fluent"}
+  - {language: "Arabic", level: "native"}
+  - {language: "French", level: "working"}
+
+lead_titles: ["PMO Analyst", "Project Analyst", "Project Coordinator"]
+never_claim_titles: ["Business Analyst", "Programme Manager"]
+
+experience:
+  - employer: "Northwind Telecom"
+    employer_description: "regional telecom operator"
+    title: "PMO Specialist"
+    location: "Cairo, Egypt"
+    start: "2021-03"
+    end: "2025-09"
+    bullets:
+      - "Maintained RAID logs and milestone trackers for a portfolio of 8 transformation projects."
+      - "Built Power BI dashboards that gave the leadership team a weekly view of delivery status."
+      - "Prepared governance packs and minutes for monthly steering committees."
+      - "Automated status-report collection, cutting manual consolidation effort by about 25%."
+    tools: ["Power BI", "MS Project", "Jira", "Excel"]
+  - employer: "Contoso Services"
+    employer_description: "IT managed-services provider"
+    title: "Service Desk Analyst"
+    location: "Cairo, Egypt"
+    start: "2018-07"
+    end: "2021-02"
+    bullets:
+      - "Resolved first-line incidents for enterprise customers under ITIL procedures."
+      - "Coordinated escalations with second-line teams and kept customers updated."
+    tools: ["ServiceNow", "Excel"]
+
+education:
+  - degree: "BSc Computer Engineering"
+    institution: "Example University"
+    location: "Cairo"
+    start_year: "2013"
+    end_year: "2018"
+    grade: "Very Good"
+    notes: ""
+
+certifications:
+  - name: "Project Management Professional (PMP)"
+    issuer: "PMI"
+    credential_id: "0000000"
+    issued: "2024-05"
+    expires: "2027-05"
+
+awards: ["Employee of the Quarter (2023)"]
+
+skills:
+  tools: ["Power BI", "MS Project", "Jira", "Confluence", "Excel"]
+  methods: ["RAID management", "Governance reporting", "Stage-gate delivery", "ITIL"]
+  domains: ["Telecom", "IT services"]
+
+tenure_statements:
+  - "4 years 7 months in dedicated PMO roles (Mar 2021 – Sep 2025)"
+  - "7 years 3 months total experience (Jul 2018 – Sep 2025)"
+
+gaps:
+  - topic: "Budget ownership"
+    answer: "No. I tracked and reported against project budgets but did not own one."
+    screener_answer: "No"
+    keywords: ["budget owner", "p&l ownership", "owned budgets"]
+  - topic: "SAFe"
+    answer: "No SAFe experience; I have worked in Scrum teams tracked in Jira."
+    screener_answer: "No"
+    keywords: ["safe", "agile release train"]
+
+salary:
+  currency: "AED"
+  period: "month"
+  last_salary: ""
+  ask_min: "12000"
+  ask_max: "15000"
+  single_number: "14000"
+  locked_quotes: []
+
+references: []
+
+private:
+  date_of_birth: ""
+  gender: ""
+  marital_status: ""
+  photo_path: ""
+  id_documents_note: "Never send ID or passport before a written offer."
+
+notes_for_agents: []

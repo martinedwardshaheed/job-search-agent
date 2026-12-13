@@ -1,0 +1,40 @@
+# FICTIONAL example targets.
+markets: [gulf]
+locations:
+  accept:
+    - place: "Dubai"
+      arrangements: [onsite, hybrid, remote]
+    - place: "Sharjah"
+      arrangements: [hybrid, remote]
+  reject: ["Abu Dhabi"]
+  remote_from_anywhere: true
+  willing_to_relocate: false
+roles:
+  lead_titles: ["PMO Analyst", "Project Analyst"]
+  also_search: ["Project Coordinator", "PMO Officer", "Project Controller"]
+  search_vocabulary: ["RAID", "project management office", "governance", "portfolio reporting"]
+  avoid_titles: ["Document Controller", "Site Coordinator"]
+seniority:
+  candidate_years: "4y7m PMO, 7y3m total"
+  max_years_required: 8
+  avoid_levels: ["Director", "Head of", "VP", "Intern"]
+industries:
+  prefer: ["telecom", "IT services", "banking", "consulting"]
+  avoid: ["construction"]
+companies:
+  target: []
+  exclude: []
+salary:
+  currency: "AED"
+  period: "month"
+  floor: "11000"
+  note: "Fictional."
+differentiators:
+  - {match: "French", points: 15}
+  - {match: "PMP", points: 12}
+  - {match: "Arabic", points: 10}
+  - {match: "Power BI", points: 5}
+working_week:
+  weekend: [sat, sun]
+document_languages: [en]
+shortlist_size: 10

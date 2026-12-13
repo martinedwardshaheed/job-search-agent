@@ -1,0 +1,60 @@
+# Pipeline, tracking and the honest-math test
+
+`candidate/applications/tracker.csv` is the pipeline of record. It is kept
+honest: rejections and silence are logged as faithfully as wins, because the
+ratios tell you whether the positioning works.
+
+## Tracker fields
+
+| Field | Meaning |
+|---|---|
+| `date_applied` | YYYY-MM-DD of the verified submission |
+| `market`, `location` | the market pack id and the job's city |
+| `source_platform` | where the role was found |
+| `apply_channel` | company-portal / email / linkedin-easy-apply / board-easy-apply / agency / referral |
+| `score` | the scout's score at the time |
+| `cv_file` | the exact file sent |
+| `gaps_declared` | gap topics declared in the form or letter |
+| `hr_contact_*`, `contact_channel`, `contact_sent` | named contact and when they were reached |
+| `followup_1_due` | applied + 5 working days · `followup_2_due` = +7 more |
+| `status` | queued · applied · acknowledged · recruiter-replied · assessment · screening · interview · offer · rejected · silent · withdrawn |
+| `status_date` | when the status last changed |
+| `evidence` | path to the confirmation screenshot/email note |
+| `notes` | traps hit, anything unusual |
+
+Never leave `status` blank; a blank corrupts the ratios. Set `silent` at 21 days
+with no response. Use `tools/tracker.py` to add rows and compute due follow-ups.
+Back up the file before bulk edits (`tracker.py backup`).
+
+## Weekly review (pipeline-analyst)
+
+Report numbers first, then interpretation:
+
+- applications this week and cumulative
+- **reply rate** = (acknowledged + recruiter-replied + assessment + screening + interview + offer) / applied
+- reply rate **by channel** and **with vs. without a named contact**
+- reply rate by market, if more than one
+- rejections, each with its reason
+- **recurring gaps**: count gap topics across rejected and low-score roles.
+  Separate **closable** gaps (a skill or vocabulary that can be learned) from
+  **non-closable** ones (years of experience, nationality). Only closable gaps go into the study plan.
+
+## The honest-math test
+
+Typical cold-application reply rates are a few percent. Use the market pack's
+figure where it has one.
+
+- **Under 2% reply rate after 100+ applications → the positioning is wrong.**
+  Stop adding volume. Rewrite the title line, summary and target list.
+- **Two weeks with fewer than 2 recruiter replies** → same verdict.
+- **Direct portals outperform aggregators 2×** → shift the mix.
+- Say it plainly when the numbers say so. That is the whole point of the role.
+
+## Watch for
+
+- Applications logged as submitted but never confirmed against the authoritative record.
+- The same gap answered differently for two employers.
+- Duplicate applications, including reposts under a new title.
+- Stale CVs on job-board profiles still showing an old job as "present".
+- Employer auto-rejects within hours. Deprioritise employers whose ATS does this
+  repeatedly for the candidate's profile.

@@ -1,0 +1,61 @@
+# ===================================================================
+# candidate/targets.yaml — what the candidate is looking for.
+# Filled by /onboard. Change any time; agents re-read it every run.
+# ===================================================================
+
+# Market packs to use (files in markets/ without .md). One or more.
+# Shipped: gulf, egypt, europe, uk. Run /new-market to add another.
+markets: []
+
+locations:
+  # Each accepted place, with the work arrangements acceptable THERE.
+  accept: []
+  #  - place: "Dubai"
+  #    arrangements: [onsite, hybrid, remote]
+  #  - place: "Sharjah"
+  #    arrangements: [hybrid, remote]
+  reject: []                 # hard reject, checked BEFORE scoring (e.g. "Abu Dhabi")
+  remote_from_anywhere: false
+  willing_to_relocate: false
+  relocation_note: ""
+
+roles:
+  lead_titles: []            # titles to search for and lead CVs with
+  also_search: []            # adjacent titles worth a look
+  search_vocabulary: []      # domain words that find better roles than titles do
+  avoid_titles: []           # e.g. titles that anchor a low salary band in this market
+
+seniority:
+  candidate_years: ""        # e.g. "3y9m dedicated, 6y8m total"
+  max_years_required: 7      # postings asking for more are a hard reject
+  avoid_levels: []           # e.g. ["Director", "VP", "Head of", "Intern"]
+
+industries:
+  prefer: []
+  avoid: []
+
+companies:
+  target: []                 # employers to check directly, career portals first
+  exclude: []                # never apply (e.g. current employer, bad experiences)
+
+salary:
+  currency: ""
+  period: "month"
+  floor: ""                  # below this: reject when a band is stated
+  note: ""
+
+# Strengths that win scoring points (language, certification, visa status…).
+differentiators: []
+#  - match: "French"          # text that, if required/preferred in a JD, scores bonus points
+#    points: 15
+
+# Weekend days in the main target market (used for follow-up dates).
+# UAE / Europe / UK: [sat, sun] · KSA, Qatar, Kuwait, Bahrain, Oman, Egypt: [fri, sat]
+working_week:
+  weekend: [sat, sun]
+
+# Document languages the candidate can produce and defend.
+document_languages: [en]
+
+# How many good roles per run the candidate wants to see.
+shortlist_size: 10

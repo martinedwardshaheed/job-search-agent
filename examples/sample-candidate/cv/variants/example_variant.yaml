@@ -1,0 +1,38 @@
+# A tailored-CV variant (FICTIONAL example). cv-tailor writes one per role into
+# candidate/cv/variants/<company>_<role>.yaml.
+
+key: fabrikam_pmo_analyst
+company: "Fabrikam"            # the target employer: used to catch name leaks into other CVs
+role: "PMO Analyst"
+market: gulf
+language: en                   # en | fr | de | ar  (section headings)
+max_pages: 2
+
+title: "PMO Analyst  |  RAID & Governance Reporting  |  Power BI Dashboards  |  PMP Certified"
+summary: >-
+  PMP-certified PMO professional with 4 years 7 months in dedicated PMO roles within
+  7 years 3 months of IT and telecom experience. Runs RAID logs, milestone tracking and
+  steering-committee governance packs, and builds Power BI dashboards that give
+  leadership a weekly view of delivery. Dubai-based on a family visa, no sponsorship
+  required, available immediately.
+
+# Which roles and bullets to print, in this order. Bullets are indices into the
+# profile's bullets, or {from: <index>, text: <re-wording>}. A re-wording may not
+# add any number that is not already in the profile.
+experience:
+  - employer: "Northwind Telecom"
+    bullets:
+      - 0
+      - 2
+      - {from: 1, text: "Built Power BI dashboards giving leadership a weekly view of delivery status across the portfolio."}
+      - 3
+  - employer: "Contoso Services"
+    bullets: [1, 0]
+
+skills_order: [methods, tools]
+skills_highlight:
+  tools: ["Power BI", "MS Project", "Jira"]
+
+sections: [summary, skills, experience, certifications, education, languages]
+include_private: []            # e.g. [photo, date_of_birth, nationality] if market + candidate allow
+allow_terms: []                # gap keywords explicitly allowed on this CV (rare)

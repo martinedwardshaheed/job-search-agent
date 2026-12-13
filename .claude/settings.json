@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python tools/selftest.py:*)",
+      "Bash(python tools/init_candidate.py:*)",
+      "Bash(python tools/build_cv.py:*)",
+      "Bash(python tools/docx_to_pdf.py:*)",
+      "Bash(python tools/verify_cv.py:*)",
+      "Bash(python tools/tracker.py:*)",
+      "mcp__playwright__browser_navigate",
+      "mcp__playwright__browser_snapshot",
+      "mcp__playwright__browser_take_screenshot",
+      "mcp__playwright__browser_tabs",
+      "mcp__playwright__browser_find",
+      "mcp__playwright__browser_wait_for"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
+  }
+}

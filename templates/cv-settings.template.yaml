@@ -1,0 +1,16 @@
+# candidate/cv/settings.yaml — how CVs are built (set during /onboard)
+
+# template = generated from profile.yaml into the clean ATS-safe layout
+# own      = the candidate's own Word file is the template; only mapped text changes
+mode: template
+
+# --- own mode only -------------------------------------------------
+# Path (relative to candidate/) of the candidate's own CV in .docx format.
+own_template: ""            # e.g. inputs/my_cv.docx
+# Paragraph numbers from: python tools/build_cv.py candidate --inspect
+own_mapping: {}
+#  title: 1                 # the headline under the name
+#  summary: [6, 7]          # first paragraph gets the variant summary, the rest are blanked
+#  lines:                   # paragraph number -> key in the variant's own_lines
+#    9: skills_line
+#    10: tools_line

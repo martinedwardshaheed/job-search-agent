@@ -1,0 +1,63 @@
+# ===================================================================
+# candidate/guardrails.yaml — what the agents may do WITHOUT asking.
+# Set during /onboard; change any time with /guardrails.
+#
+# The non-negotiable rules in CLAUDE.md (no fabrication, never sit an
+# assessment, never solve a CAPTCHA, never pay, etc.) apply in EVERY mode
+# and cannot be switched off here.
+# ===================================================================
+
+# approve_each_phase   (default) Agents research freely but stop for your
+#                      approval at each phase listed under `approvals`.
+# autopilot            Agents act on anything that passes your gates, score
+#                      floor and limits, then report. Use only once the
+#                      first runs look right.
+# approve_every_action Agents ask before EVERY external action, including
+#                      searches on logged-in sites.
+mode: approve_each_phase
+
+# true = stop and ask first · false = go ahead, then report.
+# Ignored in approve_every_action mode (everything is asked).
+approvals:
+  shortlist: true          # before acting on a scored shortlist
+  documents: true          # before a tailored CV / cover letter is used
+  submit: true             # before the final "Submit" on an application
+  outreach_connect: false  # LinkedIn connection requests
+  outreach_message: true   # LinkedIn messages / recruiter DMs
+  email_send: true         # any email from your account
+  follow_up: true          # follow-ups on existing applications
+  profile_edit: true       # changes to your LinkedIn / job-board profiles
+
+limits:
+  score_floor: 70                  # never apply below this match score
+  max_applications_per_day: 10
+  max_tailored_per_day: 6          # deep tailoring beyond ~6/day lowers quality
+  linkedin_connects_per_day: 20    # LinkedIn restricts accounts that burst
+  linkedin_messages_per_day: 25
+  stop_on_platform_warning: true   # cannot be set to false
+
+channels:
+  prefer_company_portal: true      # look for the employer's own careers site first
+  linkedin_easy_apply: fallback    # never | fallback | allowed
+  aggregator_easy_apply: fallback  # Indeed/Bayt/Naukri etc: never | fallback | allowed
+  agencies: allowed                # never | allowed
+
+email:
+  who_sends: candidate             # candidate (agent drafts, you send) | agent
+  provider_access: browser         # browser | connector | none  (set at /onboard)
+
+linkedin:
+  access: browser                  # browser | mcp | none        (set at /onboard)
+
+# Dates when NO outbound contact goes out (holidays, travel, offer decisions).
+# Research, sweeps and drafting continue during a pause.
+pauses: []
+#  - from: 2026-12-24
+#    to: 2026-12-28
+#    reason: "Office closures"
+
+# Your own rules, in plain words. Agents treat these as hard rules.
+custom_rules: []
+#  - "Never apply to the same company twice in 30 days."
+#  - "Always show me the cover letter before it is sent."
+#  - "Don't contact recruiters at my current employer."
