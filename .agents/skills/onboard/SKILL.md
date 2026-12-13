@@ -49,6 +49,10 @@ so `/onboard resume` can continue after an interruption.
    standard answer, the yes/no or years answer for screeners, and the keywords that
    trigger it. These answers will be used identically everywhere.
 6. `lead_titles` (titles they may truthfully lead with) and `never_claim_titles`.
+   Also agree a few `headline_extras`: short phrases they're happy to see in a CV
+   headline beyond their titles, certifications, skills and languages (e.g. "Power BI
+   Dashboards", "7 years in telecom"). The CV builder refuses any headline part that isn't
+   one of these known phrases, so a headline can never claim something unconfirmed.
 7. Salary: currency, period, last salary (or "prefer not to say"), ask range,
    single number for forms.
 8. Private fields (DOB, photo, marital status, military status where relevant):

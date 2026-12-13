@@ -36,7 +36,9 @@ Skills: `resume-tailor`, `resume-ats-optimizer`, `resume-bullet-writer`,
 
 ## Rules
 - Lead with the target title, then the candidate's anchors. Never a title from
-  `never_claim_titles`.
+  `never_claim_titles`. Every headline part must be a lead title, a title held, a
+  certification, a skill or language, or a `headline_extras` phrase. If you want a phrase
+  that isn't there, ask the candidate to approve it (orchestrator adds it to the profile).
 - Use `tenure_statements` verbatim for years.
 - Write in the posting's language if it's in `document_languages`. Never raise a
   language level.

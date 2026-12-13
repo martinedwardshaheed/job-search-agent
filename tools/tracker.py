@@ -5,6 +5,7 @@
   python tools/tracker.py due    <candidate_dir> [--today YYYY-MM-DD]
   python tools/tracker.py stats  <candidate_dir>
   python tools/tracker.py backup <candidate_dir> [--label why]
+  python tools/tracker.py backfill <candidate_dir>   (fill an empty furthest_status from the backups)
 
 Follow-up dates use working days. The weekend comes from candidate/targets.yaml
 (working_week.weekend, e.g. [sat, sun] or [fri, sat]); default sat+sun.
@@ -137,9 +138,14 @@ def cmd_update(c, match, extra):
     changes = parse_fields(extra)
     if "notes" in changes and hits[0]["notes"]:
         changes["notes"] = hits[0]["notes"] + " | " + changes["notes"]
-    if "status" in changes:
-        changes.setdefault("status_date", dt.date.today().isoformat())
-        changes["furthest_status"] = furthest(reached(hits[0]), changes["status"])
+    if "furthest_status" in changes and changes["furthest_status"] not in STAGES:
+        sys.exit(f"--furthest_status must be one of: {', '.join(STAGES)}")
+    if "status" in changes or "furthest_status" in changes:
+        if "status" in changes:
+            changes.setdefault("status_date", dt.date.today().isoformat())
+        # Never lowers the stage; a manual --furthest_status can raise it (e.g. for old rows).
+        changes["furthest_status"] = furthest(reached(hits[0]), changes.get("status", ""),
+                                              changes.get("furthest_status", ""))
     backup(p, "update")
     hits[0].update(changes)
     write(p, rows)
@@ -193,13 +199,69 @@ def cmd_stats(c):
     blank = [r for r in rows if not r["status"]]
     if blank:
         print(f"WARNING: {len(blank)} rows have a blank status. That corrupts the ratios.")
+    unknown = unknown_history(rows)
+    if unknown:
+        print(f"WARNING: {len(unknown)} row(s) are {'/'.join(CLOSED)} with no furthest_status, so any "
+              "earlier reply, screening or interview isn't counted (rows from before this column existed). "
+              f"Run: python tools/tracker.py backfill {c}   or set one by hand: "
+              f"python tools/tracker.py update {c} --match \"company=X;role_title=Y\" --furthest_status interview")
     if n >= 100 and sum(reached(r) in REPLIED for r in applied) / n < 0.02:
         print("HONEST-MATH TEST FAILED: under 2% replies after 100+ applications. Fix the positioning, not the volume.")
 
 
+CLOSED = ("rejected", "silent", "withdrawn")
+
+
+def unknown_history(rows):
+    """Closed rows whose furthest stage was never recorded."""
+    return [r for r in rows if r["status"] in CLOSED and not r.get("furthest_status")]
+
+
+def key(row):
+    return (row.get("company", "").strip().lower(), row.get("role_title", "").strip().lower())
+
+
+def cmd_backfill(c):
+    """Fill an empty furthest_status from the backups tracker.py writes before
+    every change: the furthest stage any backup shows for that company + role."""
+    p = candidate_paths(c)["tracker"]
+    rows = read(p)
+    backups = sorted(p.parent.glob("tracker.csv.bak*"))
+    seen = defaultdict(set)
+    for b in backups:
+        try:
+            for r in read(b):
+                seen[key(r)].update(x for x in (r.get("status"), r.get("furthest_status")) if x)
+        except (csv.Error, UnicodeDecodeError) as e:
+            print(f"skipped unreadable backup {b.name}: {e}")
+    changed = []
+    for r in rows:
+        if r.get("furthest_status"):
+            continue
+        best = furthest(r["status"], *seen.get(key(r), ()))
+        if best:
+            changed.append((r, best))
+    print(f"read {len(backups)} backup(s)")
+    if not changed:
+        print("nothing to backfill")
+    else:
+        print("backup:", backup(p, "backfill"))
+        for r, best in changed:
+            print(f"  {r['company']} | {r['role_title']}: furthest_status = {best}  (status now: {r['status']})")
+            r["furthest_status"] = best
+        write(p, rows)
+        print(f"backfilled {len(changed)} row(s)")
+    left = unknown_history(rows)
+    if left:
+        print(f"{len(left)} closed row(s) still have no history in any backup. If one of them got a "
+              "reply or interview, set it by hand: tracker.py update ... --furthest_status <stage>")
+        for r in left:
+            print(f"  {r['company']} | {r['role_title']} ({r['status']})")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["add", "update", "due", "stats", "backup"])
+    ap.add_argument("command", choices=["add", "update", "due", "stats", "backup", "backfill"])
     ap.add_argument("candidate_dir")
     ap.add_argument("--match")
     ap.add_argument("--today")
@@ -215,6 +277,8 @@ def main():
         cmd_due(a.candidate_dir, a.today)
     elif a.command == "stats":
         cmd_stats(a.candidate_dir)
+    elif a.command == "backfill":
+        cmd_backfill(a.candidate_dir)
     else:
         print("backup:", backup(candidate_paths(a.candidate_dir)["tracker"], a.label))
 

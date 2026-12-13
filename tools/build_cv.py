@@ -102,7 +102,12 @@ def resolve_experience(profile, variant):
     return chosen
 
 
-TITLE_SEPARATORS = re.compile(r"\s*(?:\||•|·|—|–|/|,)\s*")
+# Headline parts are separated by these. Each part is checked on its own.
+PRIMARY_SEPARATORS = re.compile(r"\s*(?:\||•|·|—|–|,)\s*")
+# Inside a part that isn't itself a known phrase, these join several items
+# ("RAID & Governance Reporting", "Arabic/English", "X and Y"): each item is checked.
+SECONDARY_SEPARATORS = re.compile(r"\s*(?:/|&|\+)\s*|\s+and\s+", re.IGNORECASE)
+CERT_SUFFIX = re.compile(r"\s+(?:certified|certification|certificate|holder)$")
 
 
 def allowed_titles(profile):
@@ -111,20 +116,62 @@ def allowed_titles(profile):
     return [t for t in titles if t]
 
 
+def headline_vocabulary(profile):
+    """Every phrase a headline part may be: titles the candidate may use,
+    certification names and short names ("PMP"), skills, languages, and the
+    candidate-approved headline_extras."""
+    words = set(norm(t) for t in allowed_titles(profile))
+    for c in profile.get("certifications") or []:
+        name = c.get("name") or ""
+        if name:
+            words.add(norm(name))
+            words.update(norm(s) for s in re.findall(r"\(([^)]+)\)", name))   # "… (PMP)" -> "pmp"
+            words.add(norm(re.sub(r"\s*\([^)]*\)", "", name)))
+        if c.get("short_name"):
+            words.add(norm(c["short_name"]))
+    for items in (profile.get("skills") or {}).values():
+        words.update(norm(s) for s in items or [])
+    words.update(norm(l.get("language")) for l in profile.get("languages") or [] if l.get("language"))
+    words.update(norm(x) for x in profile.get("headline_extras") or [])
+    words.discard("")
+    return words
+
+
+def _known(part, vocab):
+    p = norm(part.replace("®", "").replace("™", ""))
+    return p in vocab or CERT_SUFFIX.sub("", p) in vocab
+
+
 def check_title(profile, variant):
-    """The headline must START with a title the candidate may truthfully use
-    (lead_titles, or a title actually held), and contain no never_claim title."""
-    title = variant.get("title", "")
+    """Every part of the headline must be a verified fact:
+    - the FIRST part: a lead_title or a title actually held;
+    - every other part: a title, certification, skill, language or headline_extra;
+    - no never_claim title anywhere, and no number that isn't a fact."""
+    title = (variant.get("title") or "").strip()
     for bad in profile.get("never_claim_titles") or []:
         if bad and bad.lower() in title.lower():
             raise FactError(f"Title line claims a title the candidate never held: {bad!r}")
-    if not title.strip():
+    if not title:
         return
-    lead = TITLE_SEPARATORS.split(title.strip(), maxsplit=1)[0]
+    extra = numbers_in(title) - fact_numbers(profile)
+    if extra:
+        raise FactError(f"Title line contains numbers that are not facts in profile.yaml: {sorted(extra)}")
+
+    parts = [p for p in PRIMARY_SEPARATORS.split(title) if p.strip()]
     allowed = allowed_titles(profile)
-    if norm(lead) not in {norm(t) for t in allowed}:
-        raise FactError(f"Title line starts with {lead!r}, which is not in lead_titles or a title held "
+    if norm(parts[0]) not in {norm(t) for t in allowed}:
+        raise FactError(f"Title line starts with {parts[0]!r}, which is not in lead_titles or a title held "
                         f"in experience. Allowed: {allowed}")
+    vocab = headline_vocabulary(profile)
+    for part in parts[1:]:
+        if _known(part, vocab):
+            continue
+        for item in (i for i in SECONDARY_SEPARATORS.split(part) if i.strip()):
+            if not _known(item, vocab):
+                raise FactError(
+                    f"Title line part {item.strip()!r} is not a verified fact. A headline part must be a "
+                    "lead title, a title held, a certification, a skill or language from profile.yaml, "
+                    "or a phrase the candidate approved in headline_extras.")
 
 
 def fact_numbers(profile):

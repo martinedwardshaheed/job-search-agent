@@ -328,7 +328,9 @@ in the language of the posting and never raises a language level.
   deliberately paced and approval-based.
 - **Honesty is built in, not optional.** `tools/build_cv.py` refuses a CV whose:
   - **headline** doesn't start with one of your `lead_titles` or a title you
-    actually held, or names a title you never held;
+    actually held, has any other part that isn't a title, certification, skill,
+    language or approved `headline_extras` phrase from your profile (or contains a
+    number that isn't a fact), or names a title you never held;
   - **bullet** isn't in your profile, or refers to a bullet number that doesn't exist;
   - **re-worded bullet** uses a number that isn't in that same job's bullets;
   - **summary** (or own-layout line) uses a number that isn't a fact about your
@@ -386,6 +388,7 @@ candidate/                YOUR data, created by /onboard, never committed
 | LinkedIn MCP login fails | Close Claude Code, re-run the `--login` command, then reopen. |
 | Own-layout CV PDF loses its design | Install LibreOffice; `docx_to_pdf.py` uses it automatically for own-layout CVs. |
 | Arabic (or other non-Latin) CV won't convert | Install LibreOffice. The built-in PDF fonts can't draw those scripts, so the converter stops rather than produce empty boxes. |
+| `tracker.py stats` warns about rows with no `furthest_status` | Your tracker predates that column. Run `python tools/tracker.py backfill candidate` to recover each row's furthest stage from the automatic backups. |
 | `build_cv.py` says `REFUSED` | Working as intended: a title, bullet or number isn't in `profile.yaml`. Add the verified fact to the profile (with the candidate) or change the variant. |
 
 ### Reporting a problem

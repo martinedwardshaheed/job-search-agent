@@ -78,7 +78,7 @@ def test_refuses_skill_not_in_profile(cand):
 # --------------------------------------------------------------- allowed
 def test_allows_verified_content(profile):
     roles = check(profile, {
-        "title": "PMO Specialist · Governance",                      # a title actually held
+        "title": "PMO Specialist · Governance reporting",            # a title held + a skill
         "summary": "4 years 7 months in dedicated PMO roles.",       # tenure statement
         "experience": [{"employer": NW, "bullets": [
             0, {"from": 3, "text": "Automated status reporting, cutting manual effort by about 25%."}]}],
@@ -96,3 +96,43 @@ def test_builds_the_example_variants(cand):
         code, out = run_tool("tools/build_cv.py", cand, cand / "cv" / "variants" / f"{name}.yaml")
         assert code == 0, out
         assert "wrote" in out
+
+
+# --------------------------------------------------------------- headline (issue #2)
+@pytest.mark.parametrize("title", [
+    "PMO Analyst | Head of Delivery",               # second part never held
+    "PMO Analyst, Director of Transformation",      # comma-separated part
+    "Head of Delivery | PMO Analyst",               # first part never held
+    "PMO Analyst | Business Analyst",               # never_claim_titles
+    "PMO Analyst and Head of PMO",                  # "and" inside a part
+    "PMO Analyst | RAID & Head of PMO",             # "&" inside a part
+    "PMO Analyst | 12 years experience",            # number that isn't a fact
+])
+def test_headline_refuses_unverified_parts(profile, title):
+    with pytest.raises(FactError):
+        build_cv.check_title(profile, {"title": title})
+
+
+@pytest.mark.parametrize("title", [
+    "PMO Analyst | PMP | Power BI",                                     # cert short name + skill
+    "PMO Analyst | Project Management Professional (PMP)",              # full cert name
+    "PMO Analyst | PMP Certified",                                      # short name + "Certified"
+    "PMO Analyst | Arabic/English/French",                              # languages
+    "PMO Specialist · Governance reporting",                            # title held + skill
+    "PMO Analyst | Power BI Dashboards",                                # headline_extras
+])
+def test_headline_allows_verified_parts(profile, title):
+    build_cv.check_title(profile, {"title": title})
+
+
+def test_headline_extras_unlock_an_approved_phrase(profile):
+    with pytest.raises(FactError):
+        build_cv.check_title(profile, {"title": "PMO Analyst | Steering Committee Reporting"})
+    profile["headline_extras"] = ["Steering Committee Reporting"]
+    build_cv.check_title(profile, {"title": "PMO Analyst | Steering Committee Reporting"})
+
+
+def test_headline_number_must_be_a_fact(profile):
+    build_cv.check_title(profile, {"title": "PMO Analyst | PMP"})
+    profile["headline_extras"] = ["7 years in telecom"]          # 7 is a tenure fact
+    build_cv.check_title(profile, {"title": "PMO Analyst | 7 years in telecom"})

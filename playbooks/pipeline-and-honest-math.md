@@ -27,6 +27,14 @@ Never leave `status` blank; a blank corrupts the ratios. Set `silent` at 21 days
 with no response. Use `tools/tracker.py` to add rows and compute due follow-ups.
 Back up the file before bulk edits (`tracker.py backup`).
 
+**Trackers started before `furthest_status` existed:** rows already marked
+`rejected`, `silent` or `withdrawn` have no record of how far they got, so an
+interview that ended in rejection would count as "no reply". `tracker.py stats`
+warns about these rows. Fix them with `python tools/tracker.py backfill <candidate_dir>`,
+which reads the automatic `tracker.csv.bak-*` backups and fills in the furthest stage
+each row ever reached. For rows no backup covers, set it by hand:
+`tracker.py update <candidate_dir> --match "company=X;role_title=Y" --furthest_status interview`.
+
 ## Weekly review (pipeline-analyst)
 
 Report numbers first, then interpretation:

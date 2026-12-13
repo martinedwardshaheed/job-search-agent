@@ -32,6 +32,8 @@ languages:
   - {language: "French", level: "working"}
 
 lead_titles: ["PMO Analyst", "Project Analyst", "Project Coordinator"]
+# Extra headline phrases the candidate approved (each backed by the profile).
+headline_extras: ["Power BI Dashboards", "Project Governance & Reporting"]
 never_claim_titles: ["Business Analyst", "Programme Manager"]
 
 experience:

@@ -36,6 +36,10 @@ languages:                 # never upgrade a level; use the candidate's own word
 
 # Titles the candidate may truthfully lead with on a CV title line.
 lead_titles: []
+# Extra phrases the candidate approved for CV headlines, beyond titles, certifications,
+# skills and languages (e.g. "Power BI Dashboards", "7 years in telecom"). Every part of a
+# headline must be one of these known phrases; build_cv.py refuses anything else.
+headline_extras: []
 # Titles the candidate has NEVER held and must never be presented as having held.
 never_claim_titles: []
 
