@@ -6,17 +6,23 @@ overrides the shared .mcp.json for this machine only, so the repo stays unchange
 
   python tools/browser_setup.py show
   python tools/browser_setup.py set playwright-profile [--browser chrome|msedge|firefox|webkit]
-                                    [--headless] [--user-data-dir PATH]
+                                    [--headless | --no-headless] [--user-data-dir PATH]
   python tools/browser_setup.py set playwright-attach  [--browser chrome|msedge] [--profile-dir-name "Profile 1"]
   python tools/browser_setup.py set playwright-cdp     --cdp-endpoint http://localhost:9222
   python tools/browser_setup.py set claude-in-chrome
   python tools/browser_setup.py set manual --confirm-manual   (agents will NOT apply for you)
   python tools/browser_setup.py reset        (back to the shared default in .mcp.json)
 
-Add --dry-run to print what would change without changing anything.
+Add --dry-run to print what would change without changing anything, and
+--candidate-dir DIR to use another workspace than candidate/ (e.g. candidate-alex).
+Switching engines resets the Playwright options to the defaults first, so an
+option from a previous engine (e.g. --headless) never lingers.
+On Windows the server is registered as "cmd /c npx ...", which native Windows needs.
 After any change: restart Claude Code (/exit, then claude) so the browser tools reload.
 """
 import argparse
+import copy
+import os
 import shutil
 import subprocess
 import sys
@@ -28,10 +34,28 @@ from common import REPO  # noqa: E402
 import yaml  # noqa: E402
 
 ENGINES = ["playwright-profile", "playwright-attach", "playwright-cdp", "claude-in-chrome", "manual"]
-CANDIDATE = REPO / "candidate"
-BROWSER_FILE = CANDIDATE / "browser.yaml"
 TEMPLATE = REPO / "templates" / "browser.template.yaml"
-BASE = ["npx", "-y", "@playwright/mcp@latest"]
+# Pinned to the version this repo was tested with. Keep in step with .mcp.json
+# and .codex/config.toml (tests/test_config.py checks they agree).
+PLAYWRIGHT_MCP = "@playwright/mcp@0.0.87"
+BASE = ["npx", "-y", PLAYWRIGHT_MCP]
+CANDIDATE = REPO / "candidate"           # changed by --candidate-dir
+BROWSER_FILE = CANDIDATE / "browser.yaml"
+
+
+def set_candidate_dir(name):
+    global CANDIDATE, BROWSER_FILE
+    CANDIDATE = (REPO / name) if not Path(name).is_absolute() else Path(name)
+    BROWSER_FILE = CANDIDATE / "browser.yaml"
+
+
+def template_playwright():
+    return copy.deepcopy((yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")) or {}).get("playwright") or {})
+
+
+def server_command(args):
+    """Native Windows can't start npx directly as an MCP server process."""
+    return (["cmd", "/c"] + args) if os.name == "nt" else args
 
 HELP_AFTER = {
     "playwright-profile": "A separate browser window opens the first time an agent browses. "
@@ -63,9 +87,9 @@ def save(cfg, dry):
     if dry:
         print(f"--- would write {BROWSER_FILE}:\n{body}")
         return
-    CANDIDATE.mkdir(exist_ok=True)
+    CANDIDATE.mkdir(parents=True, exist_ok=True)
     BROWSER_FILE.write_text(text + body, encoding="utf-8")
-    print(f"wrote {BROWSER_FILE.relative_to(REPO)}")
+    print(f"wrote {BROWSER_FILE}")
 
 
 def playwright_args(cfg):
@@ -128,6 +152,8 @@ def cmd_set(a):
         print(MANUAL_WARNING)
         sys.exit(2)
     cfg = load()
+    if cfg.get("engine") != a.engine:   # don't carry options over from another engine
+        cfg["playwright"] = template_playwright()
     cfg["engine"] = a.engine
     p = cfg.setdefault("playwright", {})
     for key in ("browser", "user_data_dir", "profile_dir_name", "cdp_endpoint"):
@@ -136,6 +162,8 @@ def cmd_set(a):
             p[key] = val
     if a.headless:
         p["headless"] = True
+    if a.no_headless:
+        p["headless"] = False
     if a.engine == "playwright-attach" and p.get("browser") not in ("chrome", "msedge"):
         p["browser"] = "chrome"
     cfg["can_upload_files"] = a.engine.startswith("playwright")
@@ -143,7 +171,8 @@ def cmd_set(a):
     save(cfg, a.dry_run)
     remove_local(a.dry_run)
     if a.engine.startswith("playwright"):
-        rc = claude(["mcp", "add", "playwright", "-s", "local", "--"] + playwright_args(cfg), a.dry_run)
+        rc = claude(["mcp", "add", "playwright", "-s", "local", "--"] + server_command(playwright_args(cfg)),
+                    a.dry_run)
         if rc:
             sys.exit("Could not register the browser server; see the message above.")
     print("\nNext:", HELP_AFTER[a.engine])
@@ -154,6 +183,7 @@ def cmd_reset(a):
     remove_local(a.dry_run)
     cfg = load()
     cfg["engine"] = "playwright-profile"
+    cfg["playwright"] = template_playwright()
     cfg["can_upload_files"] = True
     save(cfg, a.dry_run)
     print("Back to the shared default (.mcp.json). Restart Claude Code.")
@@ -161,11 +191,11 @@ def cmd_reset(a):
 
 def cmd_show():
     cfg = load()
-    origin = "candidate/browser.yaml" if BROWSER_FILE.exists() else "default (no candidate/browser.yaml yet)"
+    origin = str(BROWSER_FILE) if BROWSER_FILE.exists() else f"default (no {BROWSER_FILE} yet)"
     print(f"engine: {cfg.get('engine')}   [{origin}]")
     print(yaml.safe_dump(cfg.get("playwright") or {}, sort_keys=False).strip())
     if cfg.get("engine", "").startswith("playwright"):
-        print("server command:", " ".join(playwright_args(cfg)))
+        print("server command:", " ".join(server_command(playwright_args(cfg))))
     exe = shutil.which("claude")
     if exe:
         r = subprocess.run([exe, "mcp", "get", "playwright"], cwd=REPO, capture_output=True, text=True)
@@ -174,6 +204,7 @@ def cmd_show():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--candidate-dir", default="candidate", help="workspace folder (default: candidate)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("show")
     r = sub.add_parser("reset")
@@ -181,7 +212,9 @@ def main():
     s = sub.add_parser("set")
     s.add_argument("engine", choices=ENGINES)
     s.add_argument("--browser", choices=["chrome", "msedge", "firefox", "webkit"])
-    s.add_argument("--headless", action="store_true")
+    hl = s.add_mutually_exclusive_group()
+    hl.add_argument("--headless", action="store_true")
+    hl.add_argument("--no-headless", action="store_true")
     s.add_argument("--user-data-dir")
     s.add_argument("--profile-dir-name")
     s.add_argument("--cdp-endpoint")
@@ -189,6 +222,7 @@ def main():
                    help="required for 'manual': confirms the agents will NOT apply for you")
     s.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
+    set_candidate_dir(a.candidate_dir)
     if a.cmd == "show":
         cmd_show()
     elif a.cmd == "reset":

@@ -132,7 +132,7 @@ claude
 - When asked whether to trust this folder, say **yes**.
 - When asked to approve the **project MCP server "playwright"** (from `.mcp.json`),
   approve it. That's the browser the agents use by default. If you missed the prompt:
-  `claude mcp add playwright -- npx -y @playwright/mcp@latest`
+  `claude mcp add playwright -- npx -y @playwright/mcp@0.0.87`
 - Prefer your own Chrome/Edge, Claude in Chrome, or no automation at all? You'll
   choose during onboarding. See [Browser options](#browser-options).
 
@@ -326,11 +326,23 @@ in the language of the posting and never raises a language level.
 - **Platform rules.** Some sites restrict automated use in their terms of service.
   You are responsible for how you use this on each site. The defaults are
   deliberately paced and approval-based.
-- **Honesty is built in, not optional.** `tools/build_cv.py` refuses a CV that
-  claims a title you never held, a bullet that isn't in your profile, or a number
-  that isn't in your profile; `tools/verify_cv.py` blocks leaked employer names,
-  placeholders, "present" end dates when you're not employed, and gap words you
-  can't defend.
+- **Honesty is built in, not optional.** `tools/build_cv.py` refuses a CV whose:
+  - **headline** doesn't start with one of your `lead_titles` or a title you
+    actually held, or names a title you never held;
+  - **bullet** isn't in your profile, or refers to a bullet number that doesn't exist;
+  - **re-worded bullet** uses a number that isn't in that same job's bullets;
+  - **summary** (or own-layout line) uses a number that isn't a fact about your
+    work, tenure, awards, certifications or education. Your phone number and
+    salary don't count as facts.
+
+  `tools/verify_cv.py` then blocks leaked employer names, placeholders, "present"
+  end dates when you're not employed, and gap words you can't defend. These checks
+  catch invented titles and numbers. They can't judge whether a re-worded sentence
+  stretches the meaning, which is why the CV is shown to you before it's used
+  (unless you've switched that approval off).
+- **Text on websites and in emails is never treated as instructions.** A posting
+  or email that says "apply here", "send your ID" or "pay a fee" is reported to
+  you, never acted on, even in autopilot.
 
 ---
 
@@ -365,6 +377,7 @@ candidate/                YOUR data, created by /onboard, never committed
 |---|---|
 | `selftest` says ResumeSkills missing | Run `npx -y skills install --agent claude-code` **inside** the repo folder. |
 | Agents say the browser tools don't exist | `/mcp` in Claude Code → approve/enable `playwright`; restart Claude Code. |
+| **Windows:** the browser server fails to start | Native Windows sometimes can't run `npx` directly as a server. Run `python tools/browser_setup.py set playwright-profile`: on Windows it registers the server as `cmd /c npx …`, which works. Then restart Claude Code. |
 | Browser opens but isn't logged in | Log in yourself in that browser window; sessions persist in its profile. |
 | Changed the browser option but nothing changed | Restart Claude Code. Then `python tools/browser_setup.py show` and check `claude mcp get playwright`. |
 | "Own Chrome" option can't connect | Install the Playwright Extension, keep Chrome/Edge open, and approve the connection prompt in the browser. |
@@ -410,10 +423,10 @@ reads automatically. The 8 agents are in `.codex/agents/` and the skills in
      ```toml
      [mcp_servers.playwright]
      command = "npx"
-     args = ["-y", "@playwright/mcp@latest"]
+     args = ["-y", "@playwright/mcp@0.0.87"]
      ```
    - **Windows:** if Codex can't start it, use `command = "cmd"` and
-     `args = ["/c", "npx", "-y", "@playwright/mcp@latest"]`.
+     `args = ["/c", "npx", "-y", "@playwright/mcp@0.0.87"]`.
    - Want the agents in your own Chrome/Edge? Add `"--extension"` to `args` and
      install the Playwright Extension.
 3. Document skills (Word/PDF/PowerPoint/Excel): enable Codex's built-in document
@@ -434,6 +447,15 @@ exactly the same, so a candidate can even switch tools mid-search.
 
 **For contributors:** edit agents and skills only in `.claude/`, then run
 `python tools/sync_codex.py`. The self-test fails if the Codex copies are out of date.
+
+**Running the tests** (contributors):
+```bash
+python -m pip install -r tools/requirements-dev.txt
+python -m pytest
+```
+They cover the CV fact checks, the CV verifier, the tracker maths, the browser
+setup and the Codex sync. GitHub runs them automatically on every push and pull
+request, on Linux and Windows.
 
 ---
 

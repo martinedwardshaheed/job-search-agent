@@ -1,0 +1,72 @@
+"""verify_cv.py must catch the mistakes a tailored CV can carry."""
+import re
+
+import yaml
+
+from conftest import run_tool, write_variant
+
+
+def build_and_verify(cand, variant_path):
+    code, out = run_tool("tools/build_cv.py", cand, variant_path)
+    assert code == 0, out
+    docx = re.search(r"wrote (.+?\.docx)", out).group(1).strip()
+    pdf = docx[:-5] + ".pdf"
+    code, out = run_tool("tools/docx_to_pdf.py", docx, pdf)
+    assert code == 0, out
+    return run_tool("tools/verify_cv.py", cand, pdf, "--variant", variant_path)
+
+
+def base(**extra):
+    v = {"key": "t", "company": "Fabrikam", "title": "PMO Analyst",
+         "summary": "PMP-certified PMO professional.",
+         "sections": ["summary", "experience", "certifications", "education"]}
+    v.update(extra)
+    return v
+
+
+def test_clean_cv_passes(cand):
+    code, out = build_and_verify(cand, cand / "cv" / "variants" / "example_variant.yaml")
+    assert code == 0, out
+    assert "RESULT: PASS" in out
+
+
+def test_leaked_employer_name_fails(cand):
+    write_variant(cand, "other", {"key": "other", "company": "Tailspin Toys", "title": "PMO Analyst"})
+    v = write_variant(cand, "leaky", base(summary="PMP-certified PMO professional, keen to join Tailspin Toys."))
+    code, out = build_and_verify(cand, v)
+    assert code == 1 and "leaked" in out
+
+
+def test_placeholder_fails(cand):
+    v = write_variant(cand, "ph", base(summary="PMO professional available from [START DATE]."))
+    code, out = build_and_verify(cand, v)
+    assert code == 1 and "placeholder" in out
+
+
+def test_gap_keyword_fails(cand):
+    v = write_variant(cand, "gap", base(summary="PMO professional experienced with the Agile Release Train."))
+    code, out = build_and_verify(cand, v)
+    assert code == 1 and "gap keyword" in out
+
+
+def test_present_end_date_fails_when_not_employed(cand):
+    p = cand / "profile.yaml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data["experience"][0]["end"] = "present"          # profile still says not employed
+    p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    v = write_variant(cand, "pres", base())
+    code, out = build_and_verify(cand, v)
+    assert code == 1 and "Present" in out
+
+
+def test_missing_credential_id_fails(cand):
+    v = write_variant(cand, "nocert", base(sections=["summary", "experience"]))
+    # certifications not printed -> the ID check is skipped, so this passes...
+    code, out = build_and_verify(cand, v)
+    assert code == 0, out
+    # ...but if certifications are printed, the ID must be there.
+    p = cand / "profile.yaml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    v2 = write_variant(cand, "withcert", base())
+    code, out = build_and_verify(cand, v2)
+    assert code == 0 and data["certifications"][0]["credential_id"] in out

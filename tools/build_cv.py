@@ -16,6 +16,7 @@ Usage:
   python tools/build_cv.py <candidate_dir> --inspect
 """
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt, RGBColor, Mm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import candidate_paths, load_yaml, numbers_in, ym_label  # noqa: E402
+from common import candidate_paths, load_yaml, norm, numbers_in, ym_label  # noqa: E402
 
 NAVY = RGBColor(0x1F, 0x38, 0x64)
 DARK = RGBColor(0x22, 0x22, 0x22)
@@ -58,7 +59,6 @@ def resolve_experience(profile, variant):
     if not variant.get("experience"):
         return [dict(r, bullets=list(r.get("bullets") or [])) for r in roles]
 
-    profile_numbers = numbers_in(yaml_dump(profile))
     chosen = []
     for spec in variant["experience"]:
         match = [r for r in roles if r.get("employer") == spec.get("employer")
@@ -67,18 +67,29 @@ def resolve_experience(profile, variant):
             raise FactError(f"Variant names a role not in profile.yaml: {spec.get('employer')} / {spec.get('title')}")
         role = match[0]
         src = role.get("bullets") or []
+        role_numbers = set().union(*(numbers_in(x) for x in src)) if src else set()
         bullets = []
+
+        def source(i):
+            if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(src):
+                raise FactError(f"Bullet index {i!r} out of range for {role['employer']} "
+                                f"(it has {len(src)} bullets: 0–{len(src) - 1})")
+            return src[i]
+
         for b in spec.get("bullets", list(range(len(src)))):
-            if isinstance(b, int):
-                if b >= len(src):
-                    raise FactError(f"Bullet index {b} out of range for {role['employer']}")
-                bullets.append(src[b])
+            if isinstance(b, int) and not isinstance(b, bool):
+                bullets.append(source(b))
             elif isinstance(b, dict) and "from" in b and "text" in b:
-                base = src[b["from"]]
-                new_numbers = numbers_in(b["text"]) - profile_numbers
+                base = source(b["from"])
+                # A re-wording may only use numbers from its own source bullet
+                # (or, at most, another bullet of the same role). Never from the
+                # rest of the profile: a phone number or salary is not a fact
+                # about the work.
+                new_numbers = numbers_in(b["text"]) - numbers_in(base) - role_numbers
                 if new_numbers:
                     raise FactError(
-                        f"Re-worded bullet adds numbers not in the profile {sorted(new_numbers)}: {b['text']!r}")
+                        f"Re-worded bullet uses numbers that are not in that role's bullets "
+                        f"{sorted(new_numbers)}: {b['text']!r}")
                 bullets.append(b["text"])
             elif isinstance(b, str):
                 if b not in src:
@@ -91,22 +102,66 @@ def resolve_experience(profile, variant):
     return chosen
 
 
+TITLE_SEPARATORS = re.compile(r"\s*(?:\||•|·|—|–|/|,)\s*")
+
+
+def allowed_titles(profile):
+    titles = list(profile.get("lead_titles") or [])
+    titles += [r.get("title") for r in profile.get("experience") or [] if r.get("title")]
+    return [t for t in titles if t]
+
+
 def check_title(profile, variant):
+    """The headline must START with a title the candidate may truthfully use
+    (lead_titles, or a title actually held), and contain no never_claim title."""
     title = variant.get("title", "")
     for bad in profile.get("never_claim_titles") or []:
         if bad and bad.lower() in title.lower():
             raise FactError(f"Title line claims a title the candidate never held: {bad!r}")
+    if not title.strip():
+        return
+    lead = TITLE_SEPARATORS.split(title.strip(), maxsplit=1)[0]
+    allowed = allowed_titles(profile)
+    if norm(lead) not in {norm(t) for t in allowed}:
+        raise FactError(f"Title line starts with {lead!r}, which is not in lead_titles or a title held "
+                        f"in experience. Allowed: {allowed}")
+
+
+def fact_numbers(profile):
+    """Numbers that are facts about the candidate's work and credentials:
+    experience bullets and dates, tenure, awards, certifications, education and
+    right-to-work. Deliberately NOT the phone number, salary or private fields."""
+    parts = list(profile.get("tenure_statements") or [])
+    parts += [str(a) for a in profile.get("awards") or []]
+    for r in profile.get("experience") or []:
+        parts += list(r.get("bullets") or []) + [str(r.get("start", "")), str(r.get("end", ""))]
+    for c in profile.get("certifications") or []:
+        parts += [str(v) for v in c.values()]
+    for e in profile.get("education") or []:
+        parts += [str(e.get(k, "")) for k in ("degree", "grade", "start_year", "end_year", "notes")]
+    for w in profile.get("work_authorization") or []:
+        parts += [str(w.get("valid_until", "")), str(w.get("note", ""))]
+    return set().union(*(numbers_in(p) for p in parts)) if parts else set()
 
 
 def check_summary_numbers(profile, variant):
-    extra = numbers_in(variant.get("summary", "")) - numbers_in(yaml_dump(profile))
+    extra = numbers_in(variant.get("summary", "")) - fact_numbers(profile)
     if extra:
-        raise FactError(f"Summary contains numbers not in profile.yaml: {sorted(extra)}")
+        raise FactError(f"Summary contains numbers that are not facts in profile.yaml "
+                        f"(experience, tenure, awards, certifications, education): {sorted(extra)}")
 
 
-def yaml_dump(data):
-    import yaml
-    return yaml.safe_dump(data, allow_unicode=True)
+def check_own_lines(profile, variant):
+    """Own-layout mode: the free-text lines get the same checks as template mode."""
+    known = fact_numbers(profile)
+    for key, text in (variant.get("own_lines") or {}).items():
+        extra = numbers_in(text) - known
+        if extra:
+            raise FactError(f"own_lines.{key} contains numbers that are not facts in profile.yaml: {sorted(extra)}")
+        for bad in profile.get("never_claim_titles") or []:
+            if bad and bad.lower() in text.lower():
+                raise FactError(f"own_lines.{key} claims a title the candidate never held: {bad!r}")
+
 
 
 # ---------------------------------------------------------------- template mode
@@ -352,6 +407,7 @@ def main():
     try:
         check_title(profile, variant)
         check_summary_numbers(profile, variant)
+        check_own_lines(profile, variant)
         resolve_experience(profile, variant)  # validate even in own mode
     except FactError as e:
         sys.exit(f"REFUSED: {e}")

@@ -4,10 +4,10 @@
 # The browser the agents drive (same server Claude Code uses).
 # To use your own Chrome/Edge instead, add "--extension" to args.
 # Windows: if Codex can't start it, use  command = "cmd"  and
-#          args = ["/c", "npx", "-y", "@playwright/mcp@latest"]
+#          args = ["/c", "npx", "-y", "@playwright/mcp@0.0.87"]
 [mcp_servers.playwright]
 command = "npx"
-args = ["-y", "@playwright/mcp@latest"]
+args = ["-y", "@playwright/mcp@0.0.87"]
 startup_timeout_sec = 120
 
 # Subagents: CVs can be built in parallel, but browser work (applying, LinkedIn,

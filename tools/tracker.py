@@ -22,6 +22,21 @@ from common import REPO, candidate_paths, load_yaml  # noqa: E402
 
 FIELDS = (REPO / "templates" / "tracker.template.csv").read_text(encoding="utf-8").strip().split(",")
 REPLIED = {"acknowledged", "recruiter-replied", "assessment", "screening", "interview", "offer"}
+# Forward stages, in order. A later rejection/silence never lowers the furthest
+# stage reached, so "interviewed, then rejected" still counts as a reply.
+STAGES = ["queued", "applied", "acknowledged", "recruiter-replied", "assessment",
+          "screening", "interview", "offer"]
+
+
+def furthest(*statuses):
+    ranked = [s for s in statuses if s in STAGES]
+    return max(ranked, key=STAGES.index) if ranked else ""
+
+
+def reached(row):
+    """The furthest stage a row ever reached (old tracker files without the
+    furthest_status column fall back to the current status)."""
+    return furthest(row.get("furthest_status") or "", row.get("status") or "")
 DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 
@@ -47,7 +62,13 @@ def read(path):
     if not path.exists():
         return []
     with open(path, encoding="utf-8", newline="") as f:
-        return list(csv.DictReader(f))
+        rows = list(csv.DictReader(f))
+    for r in rows:  # files created before a column existed still load
+        for k in FIELDS:
+            r.setdefault(k, "")
+            if r[k] is None:
+                r[k] = ""
+    return rows
 
 
 def write(path, rows):
@@ -89,6 +110,7 @@ def cmd_add(c, extra):
     row["date_applied"] = row["date_applied"] or dt.date.today().isoformat()
     row["status"] = row["status"] or "applied"
     row["status_date"] = row["status_date"] or row["date_applied"]
+    row["furthest_status"] = furthest(row["furthest_status"], row["status"])
     if row["status"] == "applied":
         off = weekend(c)
         d0 = dt.date.fromisoformat(row["date_applied"])
@@ -115,8 +137,9 @@ def cmd_update(c, match, extra):
     changes = parse_fields(extra)
     if "notes" in changes and hits[0]["notes"]:
         changes["notes"] = hits[0]["notes"] + " | " + changes["notes"]
-    if "status" in changes and "status_date" not in changes:
-        changes["status_date"] = dt.date.today().isoformat()
+    if "status" in changes:
+        changes.setdefault("status_date", dt.date.today().isoformat())
+        changes["furthest_status"] = furthest(reached(hits[0]), changes["status"])
     backup(p, "update")
     hits[0].update(changes)
     write(p, rows)
@@ -152,7 +175,7 @@ def cmd_stats(c):
     print("by status:", dict(Counter(r["status"] for r in rows)))
     if not n:
         return
-    rate = lambda rs: f"{sum(r['status'] in REPLIED for r in rs)}/{len(rs)} = {100 * sum(r['status'] in REPLIED for r in rs) / len(rs):.1f}%"
+    rate = lambda rs: f"{sum(reached(r) in REPLIED for r in rs)}/{len(rs)} = {100 * sum(reached(r) in REPLIED for r in rs) / len(rs):.1f}%"
     print("reply rate overall:", rate(applied))
     for key in ("apply_channel", "market", "source_platform"):
         groups = defaultdict(list)
@@ -170,7 +193,7 @@ def cmd_stats(c):
     blank = [r for r in rows if not r["status"]]
     if blank:
         print(f"WARNING: {len(blank)} rows have a blank status. That corrupts the ratios.")
-    if n >= 100 and sum(r["status"] in REPLIED for r in applied) / n < 0.02:
+    if n >= 100 and sum(reached(r) in REPLIED for r in applied) / n < 0.02:
         print("HONEST-MATH TEST FAILED: under 2% replies after 100+ applications. Fix the positioning, not the volume.")
 
 

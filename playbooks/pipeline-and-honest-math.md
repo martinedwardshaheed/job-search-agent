@@ -18,6 +18,7 @@ ratios tell you whether the positioning works.
 | `hr_contact_*`, `contact_channel`, `contact_sent` | named contact and when they were reached |
 | `followup_1_due` | applied + 5 working days · `followup_2_due` = +7 more |
 | `status` | queued · applied · acknowledged · recruiter-replied · assessment · screening · interview · offer · rejected · silent · withdrawn |
+| `furthest_status` | the furthest forward stage ever reached (maintained by `tracker.py`). A later rejection doesn't lower it, so "interviewed, then rejected" still counts as a reply |
 | `status_date` | when the status last changed |
 | `evidence` | path to the confirmation screenshot/email note |
 | `notes` | traps hit, anything unusual |
@@ -31,7 +32,8 @@ Back up the file before bulk edits (`tracker.py backup`).
 Report numbers first, then interpretation:
 
 - applications this week and cumulative
-- **reply rate** = (acknowledged + recruiter-replied + assessment + screening + interview + offer) / applied
+- **reply rate** = applications whose `furthest_status` ever reached acknowledged,
+  recruiter-replied, assessment, screening, interview or offer / applied
 - reply rate **by channel** and **with vs. without a named contact**
 - reply rate by market, if more than one
 - rejections, each with its reason
