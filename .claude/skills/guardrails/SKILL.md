@@ -17,6 +17,12 @@ argument-hint: "[show | <change in plain words>]"
    - "pause outreach until Monday" → add a `pauses` entry with exact dates.
    - "never apply via Easy Apply" → `channels.linkedin_easy_apply: never`.
    - "always ask before messaging" → `approvals.outreach_message: true`.
+   - "switch to automatic" / "why isn't it applying?" → check `candidate/browser.yaml`.
+     If `engine: manual`, explain that manual mode never applies, and on their OK run
+     `python tools/browser_setup.py set playwright-profile` (or the automatic option
+     they prefer), then ask them to restart Claude Code.
+   - "switch to manual" → explain that the agents will then **not apply for them**,
+     get an explicit yes, then run `python tools/browser_setup.py set manual --confirm-manual`.
    - Anything that has no field → add it to `custom_rules` verbatim.
 4. Refuse changes that would break a non-negotiable rule (e.g. "let the agent do
    my assessments", "skip CAPTCHA by any means", "add experience I don't have").

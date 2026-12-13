@@ -20,6 +20,13 @@ cycle can pause for approval and resume (also across `/loop` firings).
    pending gate and continue. `only <phase>` runs just that phase. `dry-run` runs
    everything but performs no external action (shows what would happen).
 5. Check `pauses`: during a pause, run phases 1–3 only (no outbound actions) and say so.
+6. Read `candidate/browser.yaml`. If `engine: manual`, **start the run summary with
+   this line**: "Manual mode: I'll prepare fill sheets, but I won't apply for you.
+   To switch to automatic applying, say 'switch to automatic' (or run
+   `python tools/browser_setup.py set playwright-profile`) and restart Claude Code."
+   In manual mode, phase 4 writes fill sheets (`playbooks/browser.md`) instead of
+   dispatching browser actions, phase 5 drafts messages for the candidate to send,
+   and sweeps use public pages only.
 
 ## Gate rule (apply at every ⛔)
 Look up the phase in `guardrails.yaml`:

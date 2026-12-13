@@ -235,15 +235,24 @@ summary shorter"). Weekly: `/weekly-review`. Before an interview:
 ## Browser options
 
 The agents need a browser for job boards, application forms, LinkedIn and webmail.
-You pick one of these during onboarding and can change it any time:
+You pick one of these during onboarding and can change it any time.
 
-| Option | Command | Good for |
-|---|---|---|
-| **Separate browser window** *(default)* | `python tools/browser_setup.py set playwright-profile` | Most people. The agents get their own window and profile; you log in there once and it remembers. Add `--browser msedge` (or `firefox`, `webkit`) for another browser, `--headless` to hide it after your logins are done. |
-| **Your own Chrome or Edge** | `python tools/browser_setup.py set playwright-attach` | No second login. Install the **Playwright Extension** from the Chrome Web Store; the agents work in their own tab group inside your browser. Leave those tabs alone while they run. |
-| **A browser you start yourself** | `python tools/browser_setup.py set playwright-cdp --cdp-endpoint http://localhost:9222` | Advanced: connects to a browser started with remote debugging. |
-| **Claude in Chrome** | `python tools/browser_setup.py set claude-in-chrome` | If you already use Anthropic's Chrome extension. If it can't upload a CV into a form, the agent asks you to attach it. |
-| **No automation** | `python tools/browser_setup.py set manual` | You'd rather click yourself. The agents prepare a "fill sheet" per application (answers, files, links) and you submit. |
+> **This choice decides whether the agents apply for you.** The first four options
+> are all **automatic**: they only differ in *which* browser is used. The last one,
+> **manual**, means the agents never fill in or submit anything. If you want
+> automatic applying and aren't sure, pick the first option.
+
+| Option | Applies for you? | Command | Good for |
+|---|---|---|---|
+| **Separate browser window** *(default, recommended)* | ✅ Yes | `python tools/browser_setup.py set playwright-profile` | Most people. The agents get their own window and profile; you log in there once and it remembers. Add `--browser msedge` (or `firefox`, `webkit`) for another browser, `--headless` to hide it after your logins are done. |
+| **Your own Chrome or Edge** | ✅ Yes | `python tools/browser_setup.py set playwright-attach` | No second login. Install the **Playwright Extension** from the Chrome Web Store; the agents work in their own tab group inside your browser. Leave those tabs alone while they run. |
+| **A browser you start yourself** | ✅ Yes | `python tools/browser_setup.py set playwright-cdp --cdp-endpoint http://localhost:9222` | Advanced: connects to a browser started with remote debugging. |
+| **Claude in Chrome** | ✅ Yes | `python tools/browser_setup.py set claude-in-chrome` | If you already use Anthropic's Chrome extension. If it can't upload a CV into a form, the agent asks you to attach it. |
+| **Manual (no automation)** | ❌ **No** | `python tools/browser_setup.py set manual --confirm-manual` | Only if you want to do every application yourself. The agents still find jobs, write your CV, cover letter and answers into a "fill sheet", and track everything, but **you** fill in and submit each form. Job search is weaker (no LinkedIn or logged-in boards). |
+
+**"Why isn't it applying for me?"** You're probably in manual mode. Every run says
+so at the top. Switch back with `python tools/browser_setup.py set playwright-profile`
+(or tell Claude "switch to automatic"), then restart Claude Code.
 
 - `python tools/browser_setup.py show` shows the current setup; `reset` returns to the default.
 - The choice is stored on **your machine only** (`candidate/browser.yaml` and

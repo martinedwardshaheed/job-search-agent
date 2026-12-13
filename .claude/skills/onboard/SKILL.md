@@ -80,16 +80,31 @@ For each chosen market:
 
 ## Step 4 — Browser and connections (→ browser.yaml, guardrails.yaml: email, linkedin)
 
-**4a. Browser.** Ask which way the agents should use a browser on this machine,
-one line per option (details in `playbooks/browser.md`):
-- **Separate browser window** (recommended): the agents get their own Chrome
-  window and profile; you log in there once. Can also be Edge, Firefox or WebKit,
-  visible or hidden (hidden only after logins are done).
-- **My own Chrome/Edge:** the agents work in a tab group inside your normal browser
-  (no second login). Needs the "Playwright Extension" from the Chrome Web Store.
-- **Connect to a browser I start** (advanced, remote debugging).
-- **Claude in Chrome:** if you already use Anthropic's Chrome extension.
-- **No automation:** the agents prepare everything and you click and submit.
+**4a. Browser.** First say, in plain words, before showing any options:
+
+> "This choice decides **whether the agents apply for you**. The first four options
+> are all automatic: the agents find jobs, fill in the forms and submit (within the
+> guardrails you'll set next). They only differ in *which* browser they use. Only
+> the last option is manual: you'd do every application yourself."
+
+Then ask (AskUserQuestion, recommended option first), with these exact descriptions
+(details in `playbooks/browser.md`):
+
+| Option | Applies for you? | Description to show |
+|---|---|---|
+| **Separate browser window** (recommended) | ✅ Yes | The agents get their own Chrome window and apply there. You log in to your accounts in that window once; it remembers. Can be Edge/Firefox instead. |
+| **My own Chrome/Edge** | ✅ Yes | The agents apply inside your normal browser, in their own tab group, so no second login. Needs the free "Playwright Extension". Don't use those tabs while they work. |
+| **A browser I start myself** | ✅ Yes | Advanced (remote debugging). Only if you know you need it. |
+| **Claude in Chrome** | ✅ Yes | Only if you already use Anthropic's Claude in Chrome extension. It may ask you to attach the CV yourself on some forms. |
+| **No automation (manual)** | ❌ **No** | The agents find jobs and write your CVs and answers, but **never fill in or submit anything**. You apply yourself from a "fill sheet". Job search is weaker (no LinkedIn or logged-in job boards). |
+
+**If they pick manual, confirm before applying it.** Ask once more, plainly:
+"Just to be sure: with manual mode **the agents will not apply to any job for
+you**. You'll fill in and submit every application yourself. Is that what you
+want?" Options: "Yes, I'll apply myself" / "No, I want the agents to apply
+(separate browser window)". Only on an explicit yes run
+`python tools/browser_setup.py set manual --confirm-manual`. Record the choice in
+`candidate/lessons.md` with the date.
 
 Apply it with `python tools/browser_setup.py set <engine> [options]` (it prints
 the next steps), and tell the candidate to **restart Claude Code** when onboarding

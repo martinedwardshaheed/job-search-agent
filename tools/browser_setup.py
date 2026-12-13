@@ -10,7 +10,7 @@ overrides the shared .mcp.json for this machine only, so the repo stays unchange
   python tools/browser_setup.py set playwright-attach  [--browser chrome|msedge] [--profile-dir-name "Profile 1"]
   python tools/browser_setup.py set playwright-cdp     --cdp-endpoint http://localhost:9222
   python tools/browser_setup.py set claude-in-chrome
-  python tools/browser_setup.py set manual
+  python tools/browser_setup.py set manual --confirm-manual   (agents will NOT apply for you)
   python tools/browser_setup.py reset        (back to the shared default in .mcp.json)
 
 Add --dry-run to print what would change without changing anything.
@@ -45,8 +45,10 @@ HELP_AFTER = {
     "claude-in-chrome": "Install Anthropic's 'Claude in Chrome' extension, sign in, and enable it in Claude "
                         "Code (see the Claude Code docs: Chrome integration). Agents will use its tools. "
                         "If it can't upload files into a form, agents will stop and ask you to attach the CV.",
-    "manual": "No browser automation. Agents will hand you a fill sheet (answers, files, links) for "
-              "each application and outreach message; you click and submit, then tell the agent.",
+    "manual": "Manual mode is on: the agents will NOT apply for you. They'll hand you a fill sheet "
+              "(answers, files, links) for each application and the text of each message; you submit "
+              "or send it, then tell the agent (e.g. 'submitted Fabrikam'). To switch back to automatic "
+              "applying: python tools/browser_setup.py set playwright-profile",
 }
 
 
@@ -111,7 +113,20 @@ def remove_local(dry):
     claude(["mcp", "remove", "playwright", "-s", "local"], dry)
 
 
+MANUAL_WARNING = """
+!! MANUAL MODE: the agents will NOT apply to any job for you.
+   They find jobs and prepare CVs and answers, but you fill in and submit
+   every application yourself. Job search is also weaker (no LinkedIn or
+   logged-in job boards).
+   If that's what you want, run the same command again with --confirm-manual.
+   If you want the agents to apply for you: python tools/browser_setup.py set playwright-profile
+"""
+
+
 def cmd_set(a):
+    if a.engine == "manual" and not a.confirm_manual:
+        print(MANUAL_WARNING)
+        sys.exit(2)
     cfg = load()
     cfg["engine"] = a.engine
     p = cfg.setdefault("playwright", {})
@@ -170,6 +185,8 @@ def main():
     s.add_argument("--user-data-dir")
     s.add_argument("--profile-dir-name")
     s.add_argument("--cdp-endpoint")
+    s.add_argument("--confirm-manual", action="store_true",
+                   help="required for 'manual': confirms the agents will NOT apply for you")
     s.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     if a.cmd == "show":
