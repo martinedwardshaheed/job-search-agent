@@ -3,6 +3,13 @@ import re
 import sys
 from pathlib import Path
 
+# Windows consoles/pipes may default to a legacy code page; never crash on a character.
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 try:
     import yaml
 except ImportError:  # pragma: no cover

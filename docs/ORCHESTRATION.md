@@ -32,6 +32,10 @@ Side doors: `/prep` → `interview-coach` · `/weekly-review` → `pipeline-anal
 - **State on disk.** Every run writes `candidate/state/run-YYYY-MM-DD.md`. An
   approval can arrive hours later, in a new session, or in the next `/loop`
   firing, and the run resumes where it stopped.
+- **Any browser engine.** The browsing agents don't hard-code a browser. They read
+  `candidate/browser.yaml` (Playwright separate profile, Playwright in your own
+  Chrome/Edge, remote debugging, Claude in Chrome, or manual fill sheets) and use
+  that engine's tools. See `playbooks/browser.md`.
 - **Sequential browser work.** All agents share one browser. Parallel browser agents
   steal each other's tabs mid-form, and in the source campaign that came one
   mis-click away from the wrong CV going to the wrong employer. Documents are built

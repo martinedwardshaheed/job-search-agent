@@ -25,10 +25,11 @@ no assessment is ever taken for you, no CAPTCHA is solved for you, and nothing i
 3. [First run: onboarding](#first-run-onboarding)
 4. [Daily use](#daily-use)
 5. [Guardrails: how much the agent does on its own](#guardrails)
-6. [Markets](#markets)
-7. [Privacy and safety](#privacy-and-safety)
-8. [Repository map](#repository-map)
-9. [Troubleshooting](#troubleshooting)
+6. [Browser options](#browser-options)
+7. [Markets](#markets)
+8. [Privacy and safety](#privacy-and-safety)
+9. [Repository map](#repository-map)
+10. [Troubleshooting](#troubleshooting)
 10. [Credits and licence](#credits-and-licence)
 
 ---
@@ -110,11 +111,16 @@ The CV, cover-letter, ATS and interview skills come from
 Run this **inside the repository folder**:
 
 ```bash
-npx skills add Paramchoudhary/ResumeSkills
+npx -y skills install --agent claude-code
 ```
-They install into `.agents/skills/` and are linked into `.claude/skills/`. Both
-are ignored by git, so you don't commit someone else's code. `skills-lock.json` records the
-versions this repo was built against.
+This restores all 22 skills at the exact versions pinned in `skills-lock.json`,
+so you get the same skills this repo was tested with. They install into
+`.agents/skills/` and are linked into `.claude/skills/`. Both are ignored by git,
+so nobody commits someone else's code.
+
+To take the newest upstream versions instead:
+`npx -y skills add Paramchoudhary/ResumeSkills --agent claude-code --skill '*' -y`
+(that also updates `skills-lock.json`).
 
 ### 5. Start Claude Code in the folder
 
@@ -124,8 +130,10 @@ claude
 
 - When asked whether to trust this folder, say **yes**.
 - When asked to approve the **project MCP server "playwright"** (from `.mcp.json`),
-  approve it. That's the browser the agents use. If you missed the prompt:
+  approve it. That's the browser the agents use by default. If you missed the prompt:
   `claude mcp add playwright -- npx -y @playwright/mcp@latest`
+- Prefer your own Chrome/Edge, Claude in Chrome, or no automation at all? You'll
+  choose during onboarding. See [Browser options](#browser-options).
 
 ### 6. Add the document skills (inside Claude Code)
 
@@ -192,8 +200,9 @@ it doesn't assume.
 3. **What you want:** markets, cities and work arrangements, roles, seniority,
    salary floor, industries, companies to target or exclude, document languages.
 4. **Market packs:** existing packs are checked; new markets are researched.
-5. **Connections:** how the agents read your email and use LinkedIn (browser,
-   connector/MCP, or not at all). You do every login yourself.
+5. **Browser and connections:** which browser the agents use (see
+   [Browser options](#browser-options)), and how they read your email and use
+   LinkedIn (browser, connector/MCP, or not at all). You do every login yourself.
 6. **Guardrails:** how much the agents may do without asking (next section).
 7. **Your CV engine:** a clean generated template, or your own Word design. Then
    your employer-neutral CV is built and you approve it.
@@ -220,6 +229,28 @@ Or let it run:
 Approvals are plain replies: `approve 1,3`, `skip 2`, or an edit ("make the
 summary shorter"). Weekly: `/weekly-review`. Before an interview:
 `/prep <company>`.
+
+---
+
+## Browser options
+
+The agents need a browser for job boards, application forms, LinkedIn and webmail.
+You pick one of these during onboarding and can change it any time:
+
+| Option | Command | Good for |
+|---|---|---|
+| **Separate browser window** *(default)* | `python tools/browser_setup.py set playwright-profile` | Most people. The agents get their own window and profile; you log in there once and it remembers. Add `--browser msedge` (or `firefox`, `webkit`) for another browser, `--headless` to hide it after your logins are done. |
+| **Your own Chrome or Edge** | `python tools/browser_setup.py set playwright-attach` | No second login. Install the **Playwright Extension** from the Chrome Web Store; the agents work in their own tab group inside your browser. Leave those tabs alone while they run. |
+| **A browser you start yourself** | `python tools/browser_setup.py set playwright-cdp --cdp-endpoint http://localhost:9222` | Advanced: connects to a browser started with remote debugging. |
+| **Claude in Chrome** | `python tools/browser_setup.py set claude-in-chrome` | If you already use Anthropic's Chrome extension. If it can't upload a CV into a form, the agent asks you to attach it. |
+| **No automation** | `python tools/browser_setup.py set manual` | You'd rather click yourself. The agents prepare a "fill sheet" per application (answers, files, links) and you submit. |
+
+- `python tools/browser_setup.py show` shows the current setup; `reset` returns to the default.
+- The choice is stored on **your machine only** (`candidate/browser.yaml` and
+  Claude Code's local settings). The repo's shared `.mcp.json` doesn't change.
+- **Restart Claude Code after changing it** (`/exit`, then `claude`).
+- Whatever the option, agents use **one browser at a time**, work only in tabs they
+  opened, and never type your passwords.
 
 ---
 
@@ -304,7 +335,7 @@ markets/                  market packs + _TEMPLATE.md
 playbooks/                proven methods: screening, platform quirks, documents,
                           outreach, pipeline maths, assessments & interviews
 templates/                blank profile, guardrails, targets, tracker, lessons, CV settings
-tools/                    build_cv · docx_to_pdf · verify_cv · tracker · init_candidate · selftest
+tools/                    build_cv · docx_to_pdf · verify_cv · tracker · browser_setup · init_candidate · selftest
 examples/sample-candidate a FICTIONAL candidate for testing and as a worked example
 docs/ORCHESTRATION.md     how the pipeline, gates and loops fit together
 candidate/                YOUR data, created by /onboard, never committed
@@ -316,9 +347,12 @@ candidate/                YOUR data, created by /onboard, never committed
 
 | Symptom | Fix |
 |---|---|
-| `selftest` says ResumeSkills missing | Run `npx skills add Paramchoudhary/ResumeSkills` **inside** the repo folder. |
+| `selftest` says ResumeSkills missing | Run `npx -y skills install --agent claude-code` **inside** the repo folder. |
 | Agents say the browser tools don't exist | `/mcp` in Claude Code → approve/enable `playwright`; restart Claude Code. |
 | Browser opens but isn't logged in | Log in yourself in that browser window; sessions persist in its profile. |
+| Changed the browser option but nothing changed | Restart Claude Code. Then `python tools/browser_setup.py show` and check `claude mcp get playwright`. |
+| "Own Chrome" option can't connect | Install the Playwright Extension, keep Chrome/Edge open, and approve the connection prompt in the browser. |
+| Agent says the browser tools for your option aren't available | Restart Claude Code; for Claude in Chrome, check the extension is installed, signed in and enabled. |
 | A form "won't submit" | Usually an overlay, cookie panel or CAPTCHA: see `playbooks/platform-quirks.md`. |
 | LinkedIn MCP login fails | Close Claude Code, re-run the `--login` command, then reopen. |
 | Own-layout CV PDF loses its design | Install LibreOffice; `docx_to_pdf.py` uses it automatically for own-layout CVs. |

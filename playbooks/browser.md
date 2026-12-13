@@ -1,0 +1,60 @@
+# Driving the browser — any engine
+
+Agents that browse (job-scout, application-agent, outreach-agent, career-coach)
+read `candidate/browser.yaml → engine` first, and use whichever browser tools that
+engine provides. Set or change the engine with `python tools/browser_setup.py`
+(the candidate chooses during `/onboard`).
+
+| Engine | Tools the agent uses | Logins | Uploads files? |
+|---|---|---|---|
+| `playwright-profile` *(default)* | `mcp__playwright__*` | in the agents' own browser window, once | yes |
+| `playwright-attach` | `mcp__playwright__*` (via the Playwright Extension in the candidate's Chrome/Edge) | the candidate's existing logins | yes |
+| `playwright-cdp` | `mcp__playwright__*` (connected to a browser started with remote debugging) | whatever that browser profile has | yes |
+| `claude-in-chrome` | `mcp__claude-in-chrome__*` (load them with ToolSearch if deferred) | the candidate's existing logins | often not → ask the candidate |
+| `manual` | none: prepare a **fill sheet** | n/a | the candidate does it |
+
+If the configured engine's tools are not available in the session, **don't
+switch engines on your own**. Report it: the candidate probably needs to restart
+Claude Code, approve the MCP server, or start their browser.
+
+## Rules for every engine
+
+- **One browser, one agent at a time.** Background agents do not get separate
+  browsers. Never run two browsing agents in parallel.
+- **Work in your own tab.** Open a new tab/page for your task, re-find it by
+  its URL before each click or upload, and close it when done. Never navigate a
+  tab you didn't open. With `playwright-attach` and `claude-in-chrome` the browser
+  is the candidate's real one: **never touch their other tabs**, never read
+  unrelated pages, and keep to the sites the task needs.
+- **Logins are the candidate's.** If a site is logged out, stop and ask them to log
+  in. Never type a password, never read saved passwords, never export cookies.
+- **CAPTCHA / OTP / "verify it's you"** → stop and hand over to the candidate.
+- **Verify against the record** (applied lists, sent lists, confirmation emails),
+  never a changed button label.
+- Engine-specific traps (overlays, shadow DOM, file-chooser queues, numeric fields):
+  `playbooks/platform-quirks.md`. These are mostly site behaviour and apply to all engines.
+
+## Files (CV uploads)
+
+- `can_upload_files: true` → upload the exact file named in the brief, then check
+  the file name shown in the form before continuing.
+- `false` (or the upload fails) → stop at the upload step and ask the candidate
+  to attach `<path>` themselves, then continue once they confirm.
+
+## Manual mode: the fill sheet
+
+When `engine: manual`, browsing agents don't drive a browser. They produce a
+fill sheet in `candidate/queue/fill-sheets/<date>-<company>.md`:
+
+```
+Role / company / apply URL
+Files to attach: <CV path>, <cover letter path>
+Field-by-field answers (in form order where known), each from profile.yaml
+Screener answers (identical to the standard gap answers)
+Before you press Submit: checklist (name, right CV, salary digits only)
+After submitting: tell me "submitted <company>" so I log it, and forward the confirmation email
+```
+
+Outreach in manual mode: the exact message text, the recipient's profile URL and
+the channel; the candidate sends it and confirms. Sweeps in manual mode use web
+search and public pages only (no logged-in sites).

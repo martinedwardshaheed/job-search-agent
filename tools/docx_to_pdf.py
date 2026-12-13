@@ -21,6 +21,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+# Windows consoles/pipes may default to a legacy code page; never crash on a character.
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 import docx
 from reportlab.lib.enums import TA_JUSTIFY, TA_LEFT
 from reportlab.lib.pagesizes import A4

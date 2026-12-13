@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import REPO  # noqa: E402
 
-FOLDERS = ["inputs", "cv/variants", "cv/out", "applications", "queue", "state",
+FOLDERS = ["inputs", "cv/variants", "cv/out", "applications", "queue", "queue/fill-sheets", "state",
            "outreach", "interview", "reviews", "evidence"]
 COPIES = {
     "templates/profile.template.yaml": "profile.yaml",
@@ -18,6 +18,7 @@ COPIES = {
     "templates/lessons.template.md": "lessons.md",
     "templates/tracker.template.csv": "applications/tracker.csv",
     "templates/cv-settings.template.yaml": "cv/settings.yaml",
+    "templates/browser.template.yaml": "browser.yaml",
 }
 
 

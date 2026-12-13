@@ -78,8 +78,25 @@ For each chosen market:
   Europe, e.g. `europe-de`). Summarise the key points to the candidate,
   especially work-authorisation and the title-anchoring advice.
 
-## Step 4 — Connections (→ guardrails.yaml: email, linkedin)
-Ask how the agents should reach each of these, explaining the trade-off in one line:
+## Step 4 — Browser and connections (→ browser.yaml, guardrails.yaml: email, linkedin)
+
+**4a. Browser.** Ask which way the agents should use a browser on this machine,
+one line per option (details in `playbooks/browser.md`):
+- **Separate browser window** (recommended): the agents get their own Chrome
+  window and profile; you log in there once. Can also be Edge, Firefox or WebKit,
+  visible or hidden (hidden only after logins are done).
+- **My own Chrome/Edge:** the agents work in a tab group inside your normal browser
+  (no second login). Needs the "Playwright Extension" from the Chrome Web Store.
+- **Connect to a browser I start** (advanced, remote debugging).
+- **Claude in Chrome:** if you already use Anthropic's Chrome extension.
+- **No automation:** the agents prepare everything and you click and submit.
+
+Apply it with `python tools/browser_setup.py set <engine> [options]` (it prints
+the next steps), and tell the candidate to **restart Claude Code** when onboarding
+finishes, so the browser tools reload. Then continue with 4b in this session.
+Logins happen after the restart if the engine changed.
+
+**4b. Connections.** Ask how the agents should reach each of these, explaining the trade-off in one line:
 - **Email:** `browser` (webmail in the automation browser; works with any provider) ·
   `connector` (Gmail/Outlook connector, if they've installed one; cleaner) ·
   `none` (they paste anything relevant).
@@ -87,8 +104,9 @@ Ask how the agents should reach each of these, explaining the trade-off in one l
   `mcp` (the LinkedIn MCP server, if installed in setup) · `none` (drafts only).
   **State the risk once, plainly:** automated LinkedIn activity can get an account
   restricted; the agents pace themselves, but the risk is theirs to accept.
-- For `browser`, open each site in the Playwright browser and let **them** log in.
-  Never ask for or store their passwords.
+- For `browser`, open each site in the agents' browser (whichever engine was chosen
+  in 4a) and let **them** log in. Never ask for or store their passwords. In
+  `manual` mode, skip this.
 
 ## Step 5 — Guardrails (→ guardrails.yaml)
 Explain the three modes in plain words, then ask which one they want:

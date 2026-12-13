@@ -1,0 +1,29 @@
+# ===================================================================
+# candidate/browser.yaml — how the agents drive a browser on THIS machine.
+# Set during /onboard (or later with: python tools/browser_setup.py set ...).
+# Agents read it every run. See playbooks/browser.md for the details.
+# ===================================================================
+
+# playwright-profile  (default) Playwright opens its own Chrome window with a
+#                     separate profile. You log in there once; logins persist.
+# playwright-attach   Playwright works inside YOUR running Chrome/Edge through
+#                     the "Playwright Extension" (no second login).
+# playwright-cdp      Playwright connects to a browser you started with remote
+#                     debugging (advanced).
+# claude-in-chrome    Anthropic's Claude in Chrome extension drives your real
+#                     Chrome with your existing logins.
+# manual              No browser automation. Agents prepare everything (filled
+#                     answers, files, links) and YOU click and submit.
+engine: playwright-profile
+
+playwright:
+  browser: chrome          # chrome | msedge | firefox | webkit
+  headless: false          # true = invisible window (not for logins/CAPTCHAs)
+  user_data_dir: ""        # profile folder; "" = Playwright's default location
+  profile_dir_name: ""     # playwright-attach: which Chrome profile, e.g. "Profile 1"
+  cdp_endpoint: ""         # playwright-cdp: e.g. http://localhost:9222
+  extra_args: []           # any other @playwright/mcp option, e.g. ["--viewport-size", "1440x900"]
+
+# Can the engine upload files (CVs) into web forms by itself?
+# Set by browser_setup.py; if false, agents stop and ask you to attach the file.
+can_upload_files: true

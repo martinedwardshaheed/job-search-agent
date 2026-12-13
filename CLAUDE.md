@@ -85,9 +85,13 @@ The main session is the **orchestrator**. Specialists live in `.claude/agents/`:
 The pipeline is driven by the `/job-search` skill. Recurring work uses `/loop`.
 See `docs/ORCHESTRATION.md`.
 
-**Browser rule:** all agents share ONE browser. Never run two browser-using
-agents at the same time. Run applications sequentially. Before each
-click or upload, re-resolve the target page by its exact URL.
+**Browser rule:** the engine is set per machine in `candidate/browser.yaml`
+(Playwright separate profile, Playwright attached to the candidate's Chrome/Edge,
+remote debugging, Claude in Chrome, or manual). See `playbooks/browser.md`.
+Whatever the engine, all agents share ONE browser: never run two browser-using
+agents at the same time. Run applications sequentially, and re-resolve the target
+page by its exact URL before each click or upload. In the candidate's own
+browser, never touch tabs you didn't open.
 
 ## Where the truth lives
 
@@ -95,6 +99,7 @@ click or upload, re-resolve the target page by its exact URL.
 |---|---|
 | Verified facts, gap answers | `candidate/profile.yaml` |
 | What may happen without asking | `candidate/guardrails.yaml` |
+| Which browser engine to use | `candidate/browser.yaml` |
 | Roles, markets, salary, exclusions | `candidate/targets.yaml` |
 | Pipeline of record | `candidate/applications/tracker.csv` |
 | Shortlists and run state | `candidate/queue/`, `candidate/state/` |

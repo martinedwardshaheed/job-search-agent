@@ -12,6 +12,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+# Windows consoles/pipes may default to a legacy code page; never crash on a character.
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 REPO = Path(__file__).resolve().parent.parent
 PY = sys.executable
 results = []
@@ -42,11 +49,25 @@ def main():
     claude = shutil.which("claude")
     check("Claude Code CLI on PATH", claude is not None, "install Claude Code (see README → Setup)")
 
+    engine = "playwright-profile"
+    bfile = REPO / "candidate" / "browser.yaml"
+    if bfile.exists():
+        try:
+            import yaml
+            engine = (yaml.safe_load(bfile.read_text(encoding="utf-8")) or {}).get("engine", engine)
+        except Exception:  # noqa: BLE001
+            pass
+    print(f"       browser engine: {engine}" + ("" if bfile.exists() else " (default; not onboarded yet)"))
+
     if claude and not skip_claude:
         try:
             out = run([claude, "mcp", "list"], timeout=90).stdout
-            check("Playwright MCP registered", "playwright" in out.lower(),
-                  "claude mcp add playwright -- npx -y @playwright/mcp@latest")
+            if engine.startswith("playwright"):
+                check("Playwright MCP registered", "playwright" in out.lower(),
+                      "approve it when Claude Code asks, or: python tools/browser_setup.py set " + engine)
+            elif engine == "claude-in-chrome":
+                check("Claude in Chrome (can't be checked from here)", True)
+                print("       make sure the extension is installed and enabled in Claude Code")
             check("LinkedIn MCP registered (optional)", "linkedin" in out.lower(),
                   "optional; see README → Optional: LinkedIn MCP", required=False)
         except Exception as e:  # noqa: BLE001
@@ -55,7 +76,7 @@ def main():
     skills_dirs = [REPO / ".agents" / "skills", REPO / ".claude" / "skills", Path.home() / ".claude" / "skills"]
     has_resume_skills = any((d / "resume-tailor").exists() for d in skills_dirs)
     check("ResumeSkills installed (resume-tailor etc.)", has_resume_skills,
-          "npx skills add Paramchoudhary/ResumeSkills   (run in the repo folder)")
+          "npx -y skills install --agent claude-code   (run in the repo folder)")
     check("LibreOffice (optional, for 'own layout' CV PDFs)",
           any(shutil.which(n) for n in ("soffice", "libreoffice")) or
           Path(r"C:\Program Files\LibreOffice\program\soffice.exe").exists(),
@@ -86,7 +107,7 @@ def main():
                 if r.returncode:
                     ok = False
                     print(r.stdout, r.stderr)
-            check("CV build → PDF → verify on the sample candidate", ok)
+            check("CV build -> PDF -> verify on the sample candidate", ok)
 
             bad = cand / "cv" / "variants" / "bad.yaml"
             bad.write_text("key: bad\ncompany: X\ntitle: 'Business Analyst'\nsummary: 'Led a team of 40.'\n",

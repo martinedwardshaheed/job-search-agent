@@ -1,0 +1,184 @@
+"""Choose how the agents drive a browser on this machine.
+
+Writes candidate/browser.yaml and, for the Playwright engines, registers a
+machine-local "playwright" MCP server with the matching options. Local scope
+overrides the shared .mcp.json for this machine only, so the repo stays unchanged.
+
+  python tools/browser_setup.py show
+  python tools/browser_setup.py set playwright-profile [--browser chrome|msedge|firefox|webkit]
+                                    [--headless] [--user-data-dir PATH]
+  python tools/browser_setup.py set playwright-attach  [--browser chrome|msedge] [--profile-dir-name "Profile 1"]
+  python tools/browser_setup.py set playwright-cdp     --cdp-endpoint http://localhost:9222
+  python tools/browser_setup.py set claude-in-chrome
+  python tools/browser_setup.py set manual
+  python tools/browser_setup.py reset        (back to the shared default in .mcp.json)
+
+Add --dry-run to print what would change without changing anything.
+After any change: restart Claude Code (/exit, then claude) so the browser tools reload.
+"""
+import argparse
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import REPO  # noqa: E402
+
+import yaml  # noqa: E402
+
+ENGINES = ["playwright-profile", "playwright-attach", "playwright-cdp", "claude-in-chrome", "manual"]
+CANDIDATE = REPO / "candidate"
+BROWSER_FILE = CANDIDATE / "browser.yaml"
+TEMPLATE = REPO / "templates" / "browser.template.yaml"
+BASE = ["npx", "-y", "@playwright/mcp@latest"]
+
+HELP_AFTER = {
+    "playwright-profile": "A separate browser window opens the first time an agent browses. "
+                          "Log in to your email, LinkedIn and job boards there once; the logins persist.",
+    "playwright-attach": "Install the 'Playwright Extension' in your Chrome/Edge (Chrome Web Store), "
+                         "keep the browser open, and approve the connection when it asks. Agents will "
+                         "work in a separate tab group; don't use those tabs while they run.",
+    "playwright-cdp": "Start your browser with remote debugging before Claude Code, e.g.\n"
+                      '  chrome --remote-debugging-port=9222 --user-data-dir="%USERPROFILE%\\jsa-chrome"\n'
+                      "Use a dedicated profile folder: Chrome refuses remote debugging on your main profile.",
+    "claude-in-chrome": "Install Anthropic's 'Claude in Chrome' extension, sign in, and enable it in Claude "
+                        "Code (see the Claude Code docs: Chrome integration). Agents will use its tools. "
+                        "If it can't upload files into a form, agents will stop and ask you to attach the CV.",
+    "manual": "No browser automation. Agents will hand you a fill sheet (answers, files, links) for "
+              "each application and outreach message; you click and submit, then tell the agent.",
+}
+
+
+def load():
+    src = BROWSER_FILE if BROWSER_FILE.exists() else TEMPLATE
+    return yaml.safe_load(src.read_text(encoding="utf-8")) or {}
+
+
+def save(cfg, dry):
+    text = TEMPLATE.read_text(encoding="utf-8").split("engine:", 1)[0]  # keep the explanatory header
+    body = yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
+    if dry:
+        print(f"--- would write {BROWSER_FILE}:\n{body}")
+        return
+    CANDIDATE.mkdir(exist_ok=True)
+    BROWSER_FILE.write_text(text + body, encoding="utf-8")
+    print(f"wrote {BROWSER_FILE.relative_to(REPO)}")
+
+
+def playwright_args(cfg):
+    p = cfg.get("playwright") or {}
+    eng = cfg["engine"]
+    args = list(BASE)
+    if eng == "playwright-attach":
+        args.append("--extension")
+        if p.get("browser") in ("chrome", "msedge"):
+            args += ["--browser", p["browser"]]
+        if p.get("profile_dir_name"):
+            args += ["--profile-dir-name", p["profile_dir_name"]]
+    elif eng == "playwright-cdp":
+        if not p.get("cdp_endpoint"):
+            sys.exit("playwright-cdp needs --cdp-endpoint (e.g. http://localhost:9222)")
+        args += ["--cdp-endpoint", p["cdp_endpoint"]]
+    else:
+        if p.get("browser") and p["browser"] != "chrome":
+            args += ["--browser", p["browser"]]
+        if p.get("headless"):
+            args.append("--headless")
+        if p.get("user_data_dir"):
+            args += ["--user-data-dir", str(Path(p["user_data_dir"]).expanduser().resolve())]
+    args += [str(a) for a in (p.get("extra_args") or [])]
+    return args
+
+
+def claude(args, dry):
+    exe = shutil.which("claude")
+    cmd = [exe or "claude"] + args
+    print("$", " ".join(f'"{c}"' if " " in c else c for c in cmd))
+    if dry:
+        return 0
+    if not exe:
+        sys.exit("Claude Code CLI not found on PATH. Run the command above yourself once it is installed.")
+    r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True)
+    out = (r.stdout + r.stderr).strip()
+    if out:
+        print("  " + out.replace("\n", "\n  "))
+    return r.returncode
+
+
+def remove_local(dry):
+    # Ignore "not found": there may be no local override yet.
+    claude(["mcp", "remove", "playwright", "-s", "local"], dry)
+
+
+def cmd_set(a):
+    cfg = load()
+    cfg["engine"] = a.engine
+    p = cfg.setdefault("playwright", {})
+    for key in ("browser", "user_data_dir", "profile_dir_name", "cdp_endpoint"):
+        val = getattr(a, key)
+        if val is not None:
+            p[key] = val
+    if a.headless:
+        p["headless"] = True
+    if a.engine == "playwright-attach" and p.get("browser") not in ("chrome", "msedge"):
+        p["browser"] = "chrome"
+    cfg["can_upload_files"] = a.engine.startswith("playwright")
+
+    save(cfg, a.dry_run)
+    remove_local(a.dry_run)
+    if a.engine.startswith("playwright"):
+        rc = claude(["mcp", "add", "playwright", "-s", "local", "--"] + playwright_args(cfg), a.dry_run)
+        if rc:
+            sys.exit("Could not register the browser server; see the message above.")
+    print("\nNext:", HELP_AFTER[a.engine])
+    print("Then restart Claude Code (/exit, then claude) so the browser tools reload.")
+
+
+def cmd_reset(a):
+    remove_local(a.dry_run)
+    cfg = load()
+    cfg["engine"] = "playwright-profile"
+    cfg["can_upload_files"] = True
+    save(cfg, a.dry_run)
+    print("Back to the shared default (.mcp.json). Restart Claude Code.")
+
+
+def cmd_show():
+    cfg = load()
+    origin = "candidate/browser.yaml" if BROWSER_FILE.exists() else "default (no candidate/browser.yaml yet)"
+    print(f"engine: {cfg.get('engine')}   [{origin}]")
+    print(yaml.safe_dump(cfg.get("playwright") or {}, sort_keys=False).strip())
+    if cfg.get("engine", "").startswith("playwright"):
+        print("server command:", " ".join(playwright_args(cfg)))
+    exe = shutil.which("claude")
+    if exe:
+        r = subprocess.run([exe, "mcp", "get", "playwright"], cwd=REPO, capture_output=True, text=True)
+        print("\nclaude mcp get playwright:\n  " + (r.stdout + r.stderr).strip().replace("\n", "\n  "))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("show")
+    r = sub.add_parser("reset")
+    r.add_argument("--dry-run", action="store_true")
+    s = sub.add_parser("set")
+    s.add_argument("engine", choices=ENGINES)
+    s.add_argument("--browser", choices=["chrome", "msedge", "firefox", "webkit"])
+    s.add_argument("--headless", action="store_true")
+    s.add_argument("--user-data-dir")
+    s.add_argument("--profile-dir-name")
+    s.add_argument("--cdp-endpoint")
+    s.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+    if a.cmd == "show":
+        cmd_show()
+    elif a.cmd == "reset":
+        cmd_reset(a)
+    else:
+        cmd_set(a)
+
+
+if __name__ == "__main__":
+    main()
