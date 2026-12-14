@@ -24,7 +24,8 @@ jobs:
       - name: Install (end-user requirements only)
         run: python -m pip install -r tools/requirements.txt
       - name: Codex browser preflight works with the end-user install
-        run: python -c "import sys; sys.path.insert(0, 'tools'); import browser_setup as b; p = b.codex_mismatch({'engine': 'playwright-profile', 'playwright': b.template_playwright()}); assert p is None, p"
+        run: >-
+          python -c "import sys; sys.path.insert(0, 'tools'); import browser_setup as b; p = b.codex_mismatch({'engine': 'playwright-profile', 'playwright': b.template_playwright()}); assert p is None, p"
       - name: Install (dev)
         run: python -m pip install -r tools/requirements-dev.txt
       - name: Codex config in sync with .claude/

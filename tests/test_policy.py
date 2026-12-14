@@ -42,8 +42,15 @@ def check(cand, path, *extra):
     return run_tool("tools/policy.py", "check", cand, "--action", path, "--today", TODAY, *extra)
 
 
+def fp_of(cand, path):
+    code, out = run_tool("tools/policy.py", "show", cand, "--action", path)
+    assert code == 0, out
+    return json.loads(out)["short_fingerprint"]
+
+
 def approve(cand, path):
-    code, out = run_tool("tools/policy.py", "approve", cand, "--action", path, "--today", TODAY)
+    code, out = run_tool("tools/policy.py", "approve", cand, "--action", path, "--today", TODAY,
+                         "--fingerprint", fp_of(cand, path))
     assert code == 0, out
 
 
@@ -89,7 +96,7 @@ def test_email_follow_up_honours_both_gates(pol):
     fu = action(pol, "fu", kind="follow_up", channel="email", recipient="hr@fabrikam.example",
                 content="Hello again")
     code, out = check(pol, fu)
-    assert code == 10 and "approvals.email_send" in out and "follow_up" not in out.split("needs approval")[1]
+    assert code == 10 and "approvals.email_send" in out and "follow_up" not in out.split("needs approval")[1].split("\n")[0]
     guard(pol, approvals={"follow_up": True, "email_send": False})
     code, out = check(pol, fu)
     assert code == 10 and "approvals.follow_up" in out
@@ -237,3 +244,49 @@ def test_concurrent_consume_allows_exactly_one_send(pol):
     assert codes.count(0) == 1 and codes.count(10) == 11, codes
     code, out = check(pol, a)
     assert code == 10 and "already used" in out
+
+
+# ------------------------------------------ approvals need the shown fingerprint (#10)
+def test_ask_prints_a_short_fingerprint_and_the_approve_command(pol):
+    a = action(pol, "fp", **APPLY)
+    code, out = check(pol, a)
+    assert code == 10, out
+    fp = fp_of(pol, a)
+    assert len(fp) == 12
+    assert f"fingerprint: {fp}" in out
+    assert f"--fingerprint {fp}" in out
+
+
+def test_approve_without_fingerprint_is_refused(pol):
+    a = action(pol, "nofp", **APPLY)
+    code, out = run_tool("tools/policy.py", "approve", pol, "--action", a, "--today", TODAY)
+    assert code == 20 and "--fingerprint" in out, out
+    assert check(pol, a)[0] == 10        # nothing was recorded
+
+
+def test_approve_with_a_wrong_fingerprint_is_refused(pol):
+    a = action(pol, "badfp", **APPLY)
+    code, out = run_tool("tools/policy.py", "approve", pol, "--action", a, "--today", TODAY,
+                         "--fingerprint", "0" * 12)
+    assert code == 20 and "mismatch" in out, out
+    assert check(pol, a)[0] == 10
+
+
+def test_approve_refuses_an_action_changed_after_the_candidate_saw_it(pol):
+    a = action(pol, "edit", **APPLY)
+    shown = fp_of(pol, a)                  # what the candidate was shown with ASK
+    action(pol, "edit", **(APPLY | {"answers": {"Notice": "Three months"}}))
+    code, out = run_tool("tools/policy.py", "approve", pol, "--action", a, "--today", TODAY,
+                         "--fingerprint", shown)
+    assert code == 20 and "mismatch" in out, out
+    assert check(pol, a)[0] == 10
+
+
+def test_approve_with_the_shown_fingerprint_allows_the_action(pol):
+    a = action(pol, "ok", **APPLY)
+    code, out = check(pol, a)
+    fp = out.split("fingerprint: ", 1)[1].split()[0]
+    code, out = run_tool("tools/policy.py", "approve", pol, "--action", a, "--today", TODAY,
+                         "--fingerprint", fp)
+    assert code == 0 and fp in out, out
+    assert check(pol, a)[0] == 0

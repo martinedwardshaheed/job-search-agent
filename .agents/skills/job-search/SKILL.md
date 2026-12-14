@@ -18,8 +18,10 @@ cycle can pause for approval and resume (also across `/loop` firings).
    Otherwise create it from the outline below.
 4. Arguments: `approve <ids>` / `skip <ids>` record the candidate's decision on the
    pending gate and continue. For each approved item that is an external action, run
-   `python tools/policy.py approve candidate --action <its action file>` so the
-   approval is bound to that exact payload. `only <phase>` runs just that phase.
+   `python tools/policy.py approve candidate --action <its action file> --fingerprint <fp>`
+   (the fingerprint `check` printed with ASK) so the approval is bound to that exact
+   payload. Run each `approve` as its own command, never chained, so the candidate's
+   permission prompt shows it. `only <phase>` runs just that phase.
    `dry-run` runs everything but performs no external action (shows what would
    happen): pass `--dry-run` to every `policy.py check` and to every agent you brief.
    It then blocks every write.
@@ -90,7 +92,7 @@ if set. Stop at `limits.max_applications_per_day`.
 field is typed or file uploaded**, because uploads and autosaved fields reach the
 employer before Submit. The agent reads the form, prepares every answer and the
 exact files, and returns "ready to fill and submit" with the action file. Present
-the answers, the files and the apply URL. On approval, record it (`policy.py approve`),
+the answers, the files and the apply URL. On approval, record it (`policy.py approve … --fingerprint <fp>`, its own command),
 then continue that agent (SendMessage, if your Claude Code version has it) or dispatch
 a fresh `application-agent` with the approved action file (it carries the
 `reservation_token`, so the agent resumes its own reservation) and the instruction

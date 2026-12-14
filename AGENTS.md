@@ -95,8 +95,18 @@ python tools/policy.py check candidate --action <file> [--dry-run] [--consume on
 - It evaluates mode, **every** applicable phase (a follow-up by email needs both
   `follow_up` and `email_send`), channel settings, manual/dry-run, pauses and
   `email.who_sends`.
-- Only after the candidate approves in chat: `python tools/policy.py approve candidate --action <file>`.
-  The approval is bound to the exact action: its id and kind, channel, provider,
+- Only after the candidate approves in chat:
+  `python tools/policy.py approve candidate --action <file> --fingerprint <fp>`, where
+  `<fp>` is the short fingerprint `check` printed with `ASK` for the payload the
+  candidate saw. `approve` refuses a missing or mismatched fingerprint.
+- **`approve` is the candidate's yes, so the candidate must see it run.** Run it as
+  **its own command**, never chained with `&&`, `;`, `|` or inside a script, so the
+  permission prompt shows exactly that command and fingerprint. **Never add it to an
+  allow list**: no `Bash(python tools/policy.py approve…)`, `policy.py:*` or
+  `policy.py *` rule in Claude Code settings, and no auto-approve or "don't ask
+  again" for it in Codex. The same goes for `halt`. Only `check` (and `show`) may be
+  allowed without a prompt.
+- The approval is bound to the exact action: its id and kind, channel, provider,
   account, target, query, recipient, text, answers and attachments (their bytes are
   hashed). Change any of them and `check` asks again. Approving a read never covers
   a search at the same URL.
@@ -187,6 +197,13 @@ mechanics differ:
 
 When a skill names a Claude-only tool, use the Codex equivalent from this table.
 Never skip a guardrail gate because the tool that would ask is missing: ask in chat.
+
+**`policy.py approve` in Codex:** the rule above holds. Run `approve` as its own
+command, never chained, and never add it (or a `policy.py` prefix) to Codex's
+approved/trusted commands or answer its prompt with "don't ask again". Codex only
+prompts for commands its approval policy escalates; if the candidate's Codex runs
+sandboxed commands without asking, tell them once that `approve` then runs without
+their confirmation, and suggest an approval setting that asks for it.
 
 `.codex/agents/` and the Codex copies of the skills in `.agents/skills/` are
 **generated** from `.claude/` by `python tools/sync_codex.py`. Edit the `.claude/`

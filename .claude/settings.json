@@ -7,6 +7,7 @@
       "Bash(python tools/docx_to_pdf.py:*)",
       "Bash(python tools/verify_cv.py:*)",
       "Bash(python tools/tracker.py:*)",
+      "Bash(python tools/policy.py check:*)",
       "mcp__playwright__browser_navigate",
       "mcp__playwright__browser_snapshot",
       "mcp__playwright__browser_take_screenshot",

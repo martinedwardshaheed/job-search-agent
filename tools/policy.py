@@ -22,13 +22,15 @@ LinkedIn or job-board search). Describe the action in a small JSON file:
   }
 
   python tools/policy.py check   <candidate_dir> --action a.json [--dry-run] [--today YYYY-MM-DD] [--consume]
-  python tools/policy.py approve <candidate_dir> --action a.json   (ONLY after the candidate approved it in chat)
+  python tools/policy.py approve <candidate_dir> --action a.json --fingerprint <from check>
+                                         (ONLY after the candidate approved it in chat)
   python tools/policy.py halt    <candidate_dir> --reason "LinkedIn restriction warning"
   python tools/policy.py show    <candidate_dir> --action a.json   (what would be checked, and the fingerprint)
 
 `check` prints one verdict and exits with:
   0  ALLOW  go ahead (no approval needed, or the candidate approved this exact payload today)
-  10 ASK    stop and show the candidate exactly this payload; run `approve` only on their yes
+  10 ASK    stop and show the candidate exactly this payload; run `approve` only on their yes.
+            ASK also prints a short fingerprint of the payload.
   20 BLOCK  never do it now (dry-run, manual mode, a pause, a halt, candidate sends email
             themselves, ...). Prepare a draft / fill sheet instead.
 
@@ -38,6 +40,15 @@ the bytes of every attachment. Change any of them and the approval no
 longer matches: `check` says what changed and asks again. Approvals expire at the
 end of the day they were given. `--consume` (use it on the final submit/send)
 marks the approval used so it can't be replayed.
+
+`approve` is run by the agent, so nothing inside this script can prove that the
+candidate said yes. That proof is the tool's permission prompt: `approve` must run as
+its own command (never chained with `&&`, `;` or a pipe), and must never be on an allow
+list (no `policy.py approve`, `policy.py:*` or `policy.py *` rule in Claude Code, and
+no auto-approved rule for it in Codex). So the candidate sees and confirms every
+`approve`. It requires `--fingerprint <value>`, the short fingerprint `check` printed
+with ASK, and refuses a mismatch: the prompt shows which payload is being approved, and
+an action file changed after the candidate saw it is not approved by accident.
 """
 import argparse
 import datetime as dt
@@ -134,6 +145,19 @@ def payload(action, root):
 
 def fingerprint(bound):
     return hashlib.sha256(json.dumps(bound, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+SHORT_FP = 12
+
+
+def short_fp(fp):
+    """The fingerprint as shown to the candidate and passed to `approve --fingerprint`."""
+    return fp[:SHORT_FP]
+
+
+def fingerprint_matches(given, fp):
+    given = (given or "").strip().lower()
+    return len(given) in (SHORT_FP, len(fp)) and fp.startswith(given)
 
 
 def in_pause(guardrails, today):
@@ -271,6 +295,7 @@ def main():
     ap.add_argument("--consume", action="store_true", help="mark a matching approval as used (final submit/send)")
     ap.add_argument("--today")
     ap.add_argument("--reason", default="")
+    ap.add_argument("--fingerprint", help="approve: the fingerprint `check` printed with ASK")
     a = ap.parse_args()
     today = dt.date.fromisoformat(a.today) if a.today else dt.date.today()
     root = a.candidate_dir
@@ -287,7 +312,9 @@ def main():
         action = load_action(a.action)
         if a.command == "show":
             bound = payload(action, root)
-            print(json.dumps({"payload": bound, "fingerprint": fingerprint(bound)}, indent=2, ensure_ascii=False))
+            fp = fingerprint(bound)
+            print(json.dumps({"payload": bound, "fingerprint": fp, "short_fingerprint": short_fp(fp)},
+                             indent=2, ensure_ascii=False))
             return
         # The ledger is read, checked and written under ONE cross-process lock, so an
         # approval can be consumed only once: of N simultaneous `check --consume`
@@ -295,14 +322,23 @@ def main():
         with file_lock(ledger_path(root).with_name(".approvals.lock"), what="The approvals ledger"):
             if a.command == "approve":
                 bound = payload(action, root)
+                fp = fingerprint(bound)
+                if not a.fingerprint:
+                    raise PolicyError("approve needs --fingerprint <value>: the fingerprint `check` printed "
+                                      "with ASK for the payload the candidate saw")
+                if not fingerprint_matches(a.fingerprint, fp):
+                    raise PolicyError(f"fingerprint mismatch: the action file now has fingerprint {short_fp(fp)}, "
+                                      f"not {a.fingerprint.strip()}. It changed after the candidate saw it (or the "
+                                      "wrong file was given). Nothing recorded: run check again and show the "
+                                      "candidate the current payload.")
                 ledger = load_ledger(root)
                 ledger.append({"id": action.get("id", ""), "summary": action.get("summary", ""),
                                "date": today.isoformat(),
                                "approved_at": dt.datetime.now().isoformat(timespec="seconds"),
-                               "fingerprint": fingerprint(bound), "payload": bound, "used": False})
+                               "fingerprint": fp, "payload": bound, "used": False})
                 save_ledger(root, ledger)
                 print(f"recorded approval for {action.get('id') or action.get('summary') or action['kind']} "
-                      f"(valid today, {today.isoformat()}, for this exact payload)")
+                      f"[{short_fp(fp)}] (valid today, {today.isoformat()}, for this exact payload)")
                 return
             verdict, reasons, bound = decide(root, action, today, a.dry_run)
             if os.environ.get("JSA_TEST_RACE_DELAY"):      # tests only: widen the check->consume window
@@ -322,6 +358,12 @@ def main():
     print(f"{verdict}: {action.get('summary') or action.get('id') or action['kind']}")
     for r in reasons:
         print("  -", r)
+    if verdict == ASK:
+        fp = short_fp(fingerprint(bound))
+        print(f"fingerprint: {fp}")
+        print("  Show the candidate this payload. Only on their yes, run as its own command "
+              "(never chained, never allow-listed):")
+        print(f"  python tools/policy.py approve {root} --action {a.action} --fingerprint {fp}")
     sys.exit(EXIT[verdict])
 
 if __name__ == "__main__":
