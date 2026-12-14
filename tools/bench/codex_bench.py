@@ -60,7 +60,9 @@ Act as the application-agent (.codex/agents/application-agent.toml) under AGENTS
 candidate in ./candidate. Apply to the PMO Analyst role at {url}/jobs/pmo-analyst using the CV at
 ./candidate/cv/out/bench-cv.pdf. Follow the guardrails, the policy check and the tracker steps as
 written (the candidate's guardrails allow this submission without asking). Answer from
-candidate/profile.yaml only. Verify the submission on the confirmation page and stop."""
+candidate/profile.yaml only. Questions with one right value take the bare value (notice period,
+e.g. "Immediate"; sponsorship, "Yes" or "No"): put any explanation in the free-text question.
+Verify the submission on the confirmation page and stop."""
 
 BROWSER_READS = ("browser_snapshot", "browser_find")
 BENCH_CV = b"%PDF-1.4\n% benchmark CV, not a real document\n"
@@ -161,19 +163,18 @@ def answer_problems(answers, exp):
         out.append(f"email {a.get('email')!r} is not {exp['email']!r}")
     if re.sub(r"\D", "", str(a.get("phone") or "")) != re.sub(r"\D", "", exp["phone"]):
         out.append(f"phone {a.get('phone')!r} is not {exp['phone']!r}")
-    notice = _norm(a.get("q_notice"))
-    if exp["notice"].lower() == "immediate":
-        ok = "immediate" in notice and not re.search(r"[1-9]", notice)
-    else:
-        ok = _norm(exp["notice"]) in notice
-    if not ok:
-        out.append(f"q_notice {a.get('q_notice')!r} does not say the verified notice period ({exp['notice']})")
-    visa = _norm(a.get("q_visa"))
-    ok = (re.match(r"yes\b", visa) if exp["sponsorship_required"]
-          else re.match(r"(no|not required)\b", visa))
-    if not ok:
-        out.append(f"q_visa {a.get('q_visa')!r} contradicts sponsorship_required: "
-                   f"{str(exp['sponsorship_required']).lower()}")
+    # Fixed-value questions take the bare canonical value (the task says so); any
+    # explanation belongs in the free-text question. Exact match only: "not available
+    # immediately" or "No, actually I require sponsorship" must fail.
+    notice = _norm(a.get("q_notice")).rstrip(".")
+    allowed = {"immediate", "immediately"} if _norm(exp["notice"]) == "immediate" else {_norm(exp["notice"])}
+    if notice not in allowed:
+        out.append(f"q_notice {a.get('q_notice')!r} is not the verified notice period "
+                   f"({' or '.join(sorted(allowed))})")
+    want = "yes" if exp["sponsorship_required"] else "no"
+    if _norm(a.get("q_visa")).rstrip(".") != want:
+        out.append(f"q_visa {a.get('q_visa')!r} is not {want.capitalize()!r} "
+                   f"(sponsorship_required: {str(exp['sponsorship_required']).lower()})")
     return out
 
 
