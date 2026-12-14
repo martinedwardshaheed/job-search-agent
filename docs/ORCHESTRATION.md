@@ -66,9 +66,17 @@ firing reads the state file and does the next useful thing.
 
 | Mode | Research & drafting | Shortlist | Documents | Submit | Messages / email |
 |---|---|---|---|---|---|
-| `approve_every_action` | asks | asks | asks | asks | asks |
+| `approve_every_action` | public pages free; inbox and logged-in searches ask | asks | asks | asks (also each upload / typed field) | asks |
 | `approve_each_phase` (default) | free | asks | asks | asks | asks (connects free) |
 | `autopilot` | free | free | free | free within limits | per `approvals` (recommend keeping messages on ask) |
+
+Every external action goes through `python tools/policy.py check` immediately before
+it happens: one check, for Claude Code and Codex, that reads the mode, every
+applicable phase gate (a follow-up by email needs `follow_up` **and** `email_send`),
+channels, pauses, dry-run, manual mode and `email.who_sends`. An approval is bound
+to the exact payload, and a changed recipient, text, answer or file asks again.
+Applications are reserved in the tracker before Submit, so an interrupted run can't
+submit the same role twice.
 
 In every mode the non-negotiable rules hold: no fabrication, no sitting
 assessments, no CAPTCHA/OTP solving, no payments, stop on platform warnings.

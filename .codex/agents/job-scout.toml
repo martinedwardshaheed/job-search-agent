@@ -26,6 +26,14 @@ gate against `profile.yaml → gaps[].keywords` → employer screener questions 
 liveness (follow the apply link to its final URL) → identity fit → scam signals.
 Only then score, with the `job-description-analyzer` skill and the rubric.
 
+## Logged-in searches
+Searches on LinkedIn or job boards where the candidate is logged in are visible to
+those platforms. Before each one, run `python tools/policy.py check candidate --action <file>`
+with `{"kind": "search", "channel": "<linkedin|board>", "logged_in": true, "target": "<site + query>"}`.
+In `approve_every_action` mode that returns `ASK` unless the candidate approved that
+exact search: then stop and return the searches you want to run. Public web searches
+and public pages need no approval. `BLOCK` (manual mode) → public pages only.
+
 ## Channel
 For every role you shortlist, find the best apply channel. Check whether the
 employer has its own careers portal or a direct email route, even if you found the

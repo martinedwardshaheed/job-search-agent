@@ -19,18 +19,45 @@ Skill: `application-form-filler`.
 - Years: `tenure_statements` exactly. Never round up.
 - A question you can't answer truthfully from the profile, or one that needs
   judgement (relatives at the company, legal attestations, disability, criminal
-  record wording, references): **stop before submitting** and return the exact question.
+  record wording, references): **stop before typing anything** and return the exact question.
 
-## Before the final submit
-- The **correct tailored CV** is attached, not a leftover from another application.
-  Check the file name in the upload widget.
-- The **full legal name** is right (some boards truncate it).
-- Every answer is one the candidate could defend in an interview.
-- Screenshot the review page to `candidate/evidence/`.
-- If `guardrails.yaml` requires approval for `submit` (or mode is
-  `approve_every_action`): **stop here** and return a summary of every answer, the
-  files attached and the screenshot path. Do not submit until the orchestrator
-  relays the candidate's approval.
+## Order of work (no double submissions, no write before approval)
+1. **Reserve the role**: `python tools/tracker.py reserve candidate --company "<X>" --role_title "<Y>"
+   --job_url "<final apply URL>" [--application_id "<requisition ID>"] --run <run id>`.
+   `ALREADY APPLIED`, `ALREADY RESERVED` or `POSSIBLE DUPLICATE` → **stop** and report it.
+   Never submit a role another run holds or one with an UNRESOLVED attempt. Use
+   `--distinct-requisition` only after you compared requisition IDs and they differ.
+2. **Read the form without typing into it.** Note every question, then prepare every
+   answer (rules above) and choose the exact files: the **correct tailored CV** and
+   letter from your brief, not a leftover from another application.
+3. **Write the action file** `candidate/state/actions/<date>-<company>-apply.json`:
+   `{"id", "kind": "submit", "channel", "target": <apply URL>, "answers": {question: answer},
+   "attachments": [CV, letter], "summary"}`.
+4. **Check before the first keystroke**: `python tools/policy.py check candidate --action <file>`
+   (add `--dry-run` if your brief says dry-run).
+   - `ASK` → **stop here**. Return "ready to fill and submit" with every answer, the
+     files and the action file path. Typing or uploading first would reach the employer
+     (autosave) before the candidate approved.
+   - `BLOCK` → don't fill anything. Prepare the fill sheet (`playbooks/browser.md`) and
+     `tracker.py release ... --reason "<why>"`.
+   - `ALLOW` → continue.
+5. Fill the form. **Before each upload**, re-run `policy.py check` with the same action
+   file. If the form shows a question you didn't plan for, or a file changes, update the
+   action file. The check then says `ASK` again: stop and return the new payload.
+6. On the review page: the right CV file name is in the upload widget, the **full legal
+   name** is right (some boards truncate it), every answer is one the candidate could
+   defend. Screenshot the review page to `candidate/evidence/`.
+7. `python tools/policy.py check candidate --action <file> --consume`. Only on `ALLOW`:
+   `python tools/tracker.py submitting candidate --company "<X>" --job_url "<URL>"`, then
+   click the final Submit **once**.
+8. Verify (below), then record it with `tracker.py add`. `add` is idempotent, so a
+   retried add after a crash never makes a second row.
+
+**Interrupted or unclear?** If the page times out, the session ends or you can't tell
+whether Submit went through, **never click Submit again**. Check the employer's
+applied list and the inbox for a confirmation. Submitted → `tracker.py add`. Verified
+not submitted → `tracker.py release ... --verified-not-submitted --reason "<what you
+checked>"`. Still unclear → leave the attempt UNRESOLVED and report it to the candidate.
 
 ## Hard stops
 CAPTCHA, OTP or identity checks → pause and report; the candidate solves them.
@@ -42,8 +69,10 @@ password, and never put one in the repo.
 ## After submitting
 Verify against the authoritative record: the confirmation page text,
 the platform's "applied" list, or the confirmation email. Not a changed button.
-Then append a row with `python tools/tracker.py add ...` (score, channel, CV file,
-gaps declared, evidence path, traps hit).
+Then `python tools/tracker.py add candidate ...` with `--job_url` and `--application_id`
+(the requisition ID, when the posting or confirmation shows one), score, channel,
+CV file, gaps declared, evidence path, traps hit. An automated confirmation email is
+evidence: record it as `--receipt_date`, not as a reply.
 
 You share one browser with other agents: re-resolve your page by exact URL and
 bring it to front before each click or upload; use page-scoped file-chooser waits.

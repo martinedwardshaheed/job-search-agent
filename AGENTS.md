@@ -77,6 +77,40 @@ message, a connection request, an email, a profile edit), look up its phase:
 An approval is for the exact action shown. It does not carry over to the next
 role, the next message or the next day.
 
+### The policy check at the action boundary (every agent, Claude Code and Codex)
+
+The table above is applied by one tool, not by memory. **Immediately before**
+every field write, upload, submit, message, email, connection request or profile
+edit, and, in `approve_every_action` mode, before every logged-in read (inbox,
+LinkedIn or job-board search), write the action to a JSON file and run:
+
+```
+python tools/policy.py check candidate --action <file> [--dry-run] [--consume on the final submit/send]
+```
+
+- `ALLOW` (exit 0) → do it. `ASK` (exit 10) → stop and show the candidate the exact
+  payload: recipient, target, text, answers and files. `BLOCK` (exit 20) → don't do it
+  (dry-run, manual mode, a pause, a halt for the day, or the candidate sends email
+  themselves); prepare a draft or fill sheet instead.
+- It evaluates mode, **every** applicable phase (a follow-up by email needs both
+  `follow_up` and `email_send`), channel settings, manual/dry-run, pauses and
+  `email.who_sends`.
+- Only after the candidate approves in chat: `python tools/policy.py approve candidate --action <file>`.
+  The approval is bound to the payload. A changed recipient, text, answer or
+  attachment (its bytes are hashed) no longer matches, and `check` asks again.
+- Uploads and typed fields can reach an employer before Submit (autosave), so they
+  are checked like the submit itself.
+- A platform warning → `python tools/policy.py halt candidate --reason "..."`:
+  writes stop for the day (rule 7).
+
+### No double submissions
+
+Before the final submit: `tracker.py reserve` (claims the requisition for this
+run; a second run is refused), then `tracker.py submitting` right before the click.
+After verifying: `tracker.py add` (idempotent). After an interruption, an
+**UNRESOLVED** attempt (`tracker.py attempts`) is never retried until the employer's
+applied list or confirmation email settles it. If still unclear, ask the candidate.
+
 ## How work is organised (orchestration)
 
 The main session is the **orchestrator**. Specialists live in `.claude/agents/`
@@ -113,6 +147,8 @@ browser, never touch tabs you didn't open.
 | Which browser engine to use | `candidate/browser.yaml` |
 | Roles, markets, salary, exclusions | `candidate/targets.yaml` |
 | Pipeline of record | `candidate/applications/tracker.csv` |
+| Submissions in flight (reservations) | `candidate/applications/attempts/` |
+| Approvals given (bound to exact payloads) | `candidate/state/approvals.jsonl` |
 | Shortlists and run state | `candidate/queue/`, `candidate/state/` |
 | Tailored documents | `candidate/cv/out/` |
 | Outreach log | `candidate/outreach/` |

@@ -35,7 +35,11 @@ a skill level rounded up, a team size or budget that was never owned.
    - **own**: keep the candidate's own Word layout and swap the text sections.
 3. Write a **variant file** in `candidate/cv/variants/<company>_<role>.yaml`: the
    title line, summary and ordered/filtered bullets. Never edit a .docx by hand.
-4. Build, convert to PDF, then **verify** with `tools/verify_cv.py`:
+4. Build (the builder refuses never-claim titles anywhere, "certified" next to
+   anything that isn't a credential on file, work-authorisation wording that isn't
+   the profile's own, and an availability line the candidate didn't approve word for
+   word), convert to PDF, then **verify** with `tools/verify_cv.py --variant`. It re-runs
+   those fact checks and then checks the document:
    - the page count fits the market norm (see market pack)
    - the full name, credential IDs and correct end dates are present
    - no placeholders (`[END DATE]`, `XX`, `TBD`, `[`)

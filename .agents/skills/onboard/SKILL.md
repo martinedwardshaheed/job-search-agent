@@ -19,8 +19,10 @@ so `/onboard resume` can continue after an interruption.
 ---
 
 ## Step 0 — Prepare
-1. Run `python tools/selftest.py`. If it fails, show the fix it prints and stop
-   until it passes (setup isn't finished; point to README → Setup).
+1. Run the self-test for the runtime you are in: `python tools/selftest.py` in
+   Claude Code, `python tools/selftest.py --runtime codex` in Codex (it never needs
+   the Claude CLI). If it fails, show the fix it prints and stop until it passes
+   (setup isn't finished; point to README → Setup, or README → Using OpenAI Codex).
 2. If `candidate/profile.yaml` already exists, ask: continue editing it, or start
    over (back up the old `candidate/` to `candidate-backup-<date>/` first)?
 3. Run `python tools/init_candidate.py`. It creates the `candidate/` folders and
@@ -112,7 +114,13 @@ want?" Options: "Yes, I'll apply myself" / "No, I want the agents to apply
 
 Apply it with `python tools/browser_setup.py set <engine> [options]` (it prints
 the next steps), and tell the candidate to **restart Claude Code** when onboarding
-finishes, so the browser tools reload. Then continue with 4b in this session.
+finishes, so the browser tools reload.
+**In Codex:** run `python tools/browser_setup.py --runtime codex set <engine> [options]`
+instead. It writes `browser.yaml` and prints the exact `[mcp_servers.playwright]`
+block for Codex's `config.toml` (it never calls Claude Code). Claude in Chrome is not
+available in Codex. Apply the block, restart Codex, and re-run
+`python tools/selftest.py --runtime codex`: it reports any mismatch between Codex's
+browser config and `browser.yaml`. Then continue with 4b in this session.
 Logins happen after the restart if the engine changed.
 
 **4b. Connections.** Ask how the agents should reach each of these, explaining the trade-off in one line:

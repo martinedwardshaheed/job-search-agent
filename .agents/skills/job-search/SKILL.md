@@ -17,10 +17,24 @@ cycle can pause for approval and resume (also across `/loop` firings).
    unfinished, **resume** from its current phase. Don't redo finished phases.
    Otherwise create it from the outline below.
 4. Arguments: `approve <ids>` / `skip <ids>` record the candidate's decision on the
-   pending gate and continue. `only <phase>` runs just that phase. `dry-run` runs
-   everything but performs no external action (shows what would happen).
+   pending gate and continue. For each approved item that is an external action, run
+   `python tools/policy.py approve candidate --action <its action file>` so the
+   approval is bound to that exact payload. `only <phase>` runs just that phase.
+   `dry-run` runs everything but performs no external action (shows what would
+   happen): pass `--dry-run` to every `policy.py check` and to every agent you brief.
+   It then blocks every write.
 5. Check `pauses`: during a pause, run phases 1–3 only (no outbound actions) and say so.
-6. Read `candidate/browser.yaml`. If `engine: manual`, **start the run summary with
+   `policy.py check` blocks writes in a pause in any case.
+6. Unresolved submissions: run `python tools/tracker.py attempts candidate`. Any
+   **UNRESOLVED** attempt (a submit that started and was never recorded) goes to the
+   top of this run's summary. Settle it from the employer's applied list or the
+   confirmation email before anything else, and never re-apply to that role until it is settled.
+7. **Strict mode first.** If `mode: approve_every_action`, the very first gate comes
+   **before phase 1**: list the reads this cycle will make on logged-in sites (the
+   inbox, LinkedIn and job-board searches, each with the account and query), write
+   them to `## Awaiting approval`, and end the turn. Public web searches need no
+   approval. Each agent still runs `policy.py check` before every one of these reads.
+8. Read `candidate/browser.yaml`. If `engine: manual`, **start the run summary with
    this line**: "Manual mode: I'll prepare fill sheets, but I won't apply for you.
    To switch to automatic applying, say 'switch to automatic' (or run
    `python tools/browser_setup.py set playwright-profile`) and restart Claude Code."
@@ -29,6 +43,9 @@ cycle can pause for approval and resume (also across `/loop` firings).
    and sweeps use public pages only.
 
 ## Gate rule (apply at every ⛔)
+Every external action is checked with `python tools/policy.py check candidate --action <file>`
+right before it happens (AGENTS.md, "The policy check at the action boundary").
+`ASK` → treat it as a gate (below). `BLOCK` → don't do it; draft it for the candidate.
 Look up the phase in `guardrails.yaml`:
 - `mode: approve_every_action`, or `approvals.<phase>: true` → write the pending
   items into the state file under `## Awaiting approval`, present them clearly
@@ -45,8 +62,13 @@ Look up the phase in `guardrails.yaml`:
 connector). Anything time-critical (assessment, interview, recruiter reply,
 rejection) is reported at the top of this run's summary and written to the
 tracker. Assessments are the candidate's to do: hand over link and conditions only.
+In `approve_every_action` mode, only after the candidate approved the reads listed
+before phase 1. A receipt ("we received your application") is recorded as
+`--receipt_date`, not as a reply.
 
-**2. Sweep and score.** Dispatch `job-scout` with the targets and today's date.
+**2. Sweep and score.** Dispatch `job-scout` with the targets and today's date. In
+`approve_every_action` mode, pass it the approved list of logged-in searches; it
+runs nothing else on a logged-in site.
 Respect `limits.score_floor`. Output → `candidate/queue/YYYY-MM-DD-shortlist.md`.
 
 **⛔ Gate `shortlist`.** Present the shortlist (score, company, title, location,
@@ -61,22 +83,30 @@ verification result.
 
 **4. Apply.** Dispatch `application-agent` **one role at a time** (one shared
 browser; parallel application agents steal each other's tabs). Brief each with the
-role, URL, channel, CV and letter paths. Stop at `limits.max_applications_per_day`.
+role, URL, channel, CV and letter paths, the run id (`run-YYYY-MM-DD`) and `dry-run`
+if set. Stop at `limits.max_applications_per_day`.
 
-**⛔ Gate `submit`** (inside each application). When the agent returns "ready to
-submit", present its answers and screenshot. On approval, continue that agent (SendMessage,
-if your Claude Code version has it) to submit and verify. Otherwise, dispatch a fresh
-`application-agent` with the approved answers, the same files and the
-instruction "approved: submit and verify". Re-check that the form still holds
-the approved answers before clicking submit. Anything it flags (CAPTCHA, OTP, judgement
-question) goes to the candidate as-is.
+**⛔ Gate `submit`** (inside each application). This gate comes **before the first
+field is typed or file uploaded**, because uploads and autosaved fields reach the
+employer before Submit. The agent reads the form, prepares every answer and the
+exact files, and returns "ready to fill and submit" with the action file. Present
+the answers, the files and the apply URL. On approval, record it (`policy.py approve`),
+then continue that agent (SendMessage, if your Claude Code version has it) or dispatch
+a fresh `application-agent` with the approved action file and the instruction
+"approved: fill, submit and verify". The agent re-checks the policy before each
+upload and before Submit. A form that asks something new, or a changed file, makes
+the check return `ASK` again: present the new payload. Anything it flags (CAPTCHA,
+OTP, judgement question) goes to the candidate as-is.
 
 **5. Outreach.** For priority roles (score ≥ 80) and any role with a findable
 hiring manager, dispatch `outreach-agent` to find the named contact and draft the
 message. **⛔ Gates `outreach_connect` / `outreach_message` / `email_send`.**
 
 **6. Follow-ups.** Run `python tools/tracker.py due candidate`. Dispatch
-`outreach-agent` to draft follow-ups that are due. **⛔ Gate `follow_up`.**
+`outreach-agent` to draft follow-ups that are due. **⛔ Gates `follow_up` and the
+channel's own gate**: `email_send` for an email, `outreach_message` for a LinkedIn
+message. Both must allow it; `policy.py check` evaluates both. Rows whose only
+response was an automated receipt are still due; a real recruiter reply stops the sequence.
 
 **7. Log and report.** Verify every new tracker row has evidence. Then write the
 run summary to the state file and show it:

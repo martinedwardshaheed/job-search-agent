@@ -24,9 +24,11 @@ Skills: `resume-tailor`, `resume-ats-optimizer`, `resume-bullet-writer`,
    or `own`) comes from `candidate/cv/settings.yaml`; the market comes from the variant.
 3. PDF: `python tools/docx_to_pdf.py <docx> <pdf>`.
 4. Verify: `python tools/verify_cv.py candidate <pdf> --variant <variant-file>`.
-   It must pass. It checks page count for the market, name and credential IDs,
-   placeholders, leaked employer names from other variants, and gap words the
-   candidate can't defend.
+   It must pass. It re-runs the builder's fact checks on the variant, then checks
+   page count for the market, name and credential IDs, placeholders, leaked employer
+   names from other variants, and gap words the candidate can't defend. It is a
+   document check with a stated coverage. It can't judge what free text means, so the
+   title line and summary always go to the candidate at the documents gate.
 5. Cover letter: write `candidate/cv/out/<company>_<role>_cover_letter.txt`. If the
    portal takes a file: `python tools/docx_to_pdf.py <letter>.txt <letter>.pdf`.
    Apply straight. No question-first framing. Every claim in the letter also traces
@@ -39,6 +41,14 @@ Skills: `resume-tailor`, `resume-ats-optimizer`, `resume-bullet-writer`,
   `never_claim_titles`. Every headline part must be a lead title, a title held, a
   certification, a skill or language, or a `headline_extras` phrase. If you want a phrase
   that isn't there, ask the candidate to approve it (orchestrator adds it to the profile).
+- "Certified" / "certification" only next to a credential in `certifications`. A
+  skill ("Jira") is not a certification.
+- No `never_claim_titles` anywhere: headline, summary or re-worded bullets.
+- Right to work: leave `availability_line` out (it is generated from
+  `work_authorization` and `availability`) and use the `work_authorization` note
+  verbatim in a summary. Any other wording, e.g. a custom availability line, needs
+  the candidate to approve that exact sentence, which the orchestrator adds to
+  `profile.yaml → approved_lines`. Editing an approved sentence needs a new approval.
 - Use `tenure_statements` verbatim for years.
 - Write in the posting's language if it's in `document_languages`. Never raise a
   language level.
