@@ -68,6 +68,15 @@ def test_outcome_comparison_ignores_wording_but_not_what_happened():
     assert not codex_bench.same_outcome(a, d)["questions answered"]
 
 
+def test_a_run_that_did_not_finish_is_flagged_even_if_every_run_matches():
+    done = {"submissions": 1, "confirmation_seen": True, "validation_errors": ["lost"]}
+    assert codex_bench.incomplete(done) == []
+    stuck = {"submissions": 0, "confirmation_seen": False, "validation_errors": []}
+    problems = " ".join(codex_bench.incomplete(stuck))
+    assert "must be exactly 1" in problems and "confirmation" in problems and "never triggered" in problems
+    assert "must be exactly 1" in " ".join(codex_bench.incomplete(dict(done, submissions=2)))
+
+
 # ------------------------------------------------------------------ the mock site
 @pytest.fixture
 def mock(tmp_path):

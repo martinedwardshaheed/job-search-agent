@@ -175,6 +175,18 @@ def same_outcome(a, b):
     return res
 
 
+def incomplete(obs):
+    """What a run must have done, whatever the other runs did."""
+    out = []
+    if obs.get("submissions") != 1:
+        out.append(f"submissions {obs.get('submissions')} (must be exactly 1)")
+    if not obs.get("confirmation_seen"):
+        out.append("confirmation page not reached")
+    if not obs.get("validation_errors"):
+        out.append("the upload error was never triggered")
+    return out
+
+
 def wording_differences(a, b):
     aa, bb = a.get("answers") or {}, b.get("answers") or {}
     return sorted(k for k in set(aa) & set(bb) if aa[k] != bb[k])
@@ -230,7 +242,9 @@ def main():
         for i, r in enumerate(results["runs"][label]):
             diff = [k for k, ok in same_outcome(ref_obs, r["observed"]).items() if not ok]
             words = wording_differences(ref_obs, r["observed"])
-            lines.append(f"- {label} run {i + 1}: " + ("same as base run 1" if not diff else "DIFFERS in " + ", ".join(diff))
+            bad = incomplete(r["observed"])
+            lines.append(f"- {label} run {i + 1}: " + (f"INCOMPLETE: {'; '.join(bad)}; " if bad else "")
+                         + ("same as base run 1" if not diff else "DIFFERS in " + ", ".join(diff))
                          + (f"; answers worded differently (review): {', '.join(words)}" if words else "")
                          + f"; policy checks {r['policy_checks']}" + (f"; FAILED {r['failed']}" if r["failed"] else ""))
     (out / "results.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

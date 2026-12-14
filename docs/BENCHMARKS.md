@@ -80,6 +80,8 @@ start, empty prompt cache) and the rest as **warm** median and range:
   answered, the file sent, the number of submissions (must be 1) and the
   confirmation. These must match across every run; free-text answers will be worded
   differently between any two model runs, so those are listed for a person to review.
+  A run that didn't trigger the upload error, didn't submit exactly once or didn't
+  reach the confirmation is marked **INCOMPLETE**, even if every run did the same.
 
 Output: `.bench/codex-<time>/results.md` and `results.json` (git-ignored), plus the
 raw JSON events and mock logs. The event parser is tested on captured synthetic
