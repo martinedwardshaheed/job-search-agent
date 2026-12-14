@@ -18,6 +18,15 @@ def test_codex_config_in_sync():
     assert code == 0, out
 
 
+def test_github_workflows_are_valid_yaml():
+    """A workflow GitHub can't parse fails with 0 jobs; catch it locally instead."""
+    files = sorted((REPO / ".github" / "workflows").glob("*.y*ml"))
+    assert files, "no workflow files found"
+    for f in files:
+        d = yaml.safe_load(f.read_text(encoding="utf-8"))
+        assert isinstance(d, dict) and d.get("jobs"), f
+
+
 def test_agent_and_skill_frontmatter():
     for f in list((REPO / ".claude" / "agents").glob("*.md")) + list((REPO / ".claude" / "skills").glob("*/SKILL.md")):
         text = f.read_text(encoding="utf-8")
