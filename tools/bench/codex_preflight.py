@@ -8,7 +8,7 @@ It checks, through Codex itself, that the browser the benchmark runs will work:
 1. The Playwright MCP entry point is the pinned version (the pin in .codex/config.toml).
 2. `codex app-server` starts with exactly the -c overrides the benchmark passes to
    `codex exec`, a thread starts (no model turn), and `mcpServerStatus/list` shows the
-   playwright server connected with browser_navigate, browser_snapshot and browser_find.
+   Playwright server connected with the approved mock browser tools.
 3. Through Codex (`mcpServer/tool/call`), the browser opens the mock site on 127.0.0.1,
    a snapshot shows the posting, browser_find finds the Apply link, and the mock site's
    own log shows the visit.
@@ -36,6 +36,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 REQUIRED_TOOLS = ("browser_navigate", "browser_snapshot", "browser_find")
+MOCK_TOOLS = (*REQUIRED_TOOLS, "browser_tabs", "browser_click", "browser_type",
+              "browser_fill_form", "browser_file_upload", "browser_take_screenshot",
+              "browser_wait_for", "browser_press_key", "browser_select_option")
+MOCK_ORIGIN = "--allowed-origins=http://127.0.0.1:*"
 DEFAULT_PW_ARGS = ("--headless", "--isolated")
 
 
@@ -51,10 +55,20 @@ def default_entry():
 
 
 def overrides(entry, pw_args=DEFAULT_PW_ARGS, node="node"):
-    """The -c arguments that give Codex the Playwright server. Values are TOML."""
-    return ["-c", f"mcp_servers.playwright.command={json.dumps(node)}",
-            "-c", f"mcp_servers.playwright.args={json.dumps([str(entry), *pw_args])}",
-            "-c", "mcp_servers.playwright.startup_timeout_sec=120"]
+    """Configure the same loopback-only mock browser for preflight and metered runs."""
+    entry = str(Path(entry).expanduser().resolve()) if entry else ""
+    browser_args = [entry, *(arg for arg in pw_args if arg != MOCK_ORIGIN), MOCK_ORIGIN]
+    config = ["-c", 'approval_policy="never"', "-c", "features.apps=false",
+              "-c", f"mcp_servers.playwright.command={json.dumps(node)}",
+              "-c", f"mcp_servers.playwright.args={json.dumps(browser_args)}",
+              "-c", "mcp_servers.playwright.startup_timeout_sec=120",
+              "-c", f"mcp_servers.playwright.enabled_tools={json.dumps(MOCK_TOOLS)}",
+              "-c", 'mcp_servers.playwright.default_tools_approval_mode="prompt"']
+    # Noninteractive exec cannot answer an MCP approval request. Approve only
+    # these mock-browser tools. The application still goes through policy.py.
+    for tool in MOCK_TOOLS:
+        config += ["-c", f'mcp_servers.playwright.tools.{tool}.approval_mode="approve"']
+    return config
 
 
 class AppServer:
@@ -131,7 +145,8 @@ def hint(text):
     return "see the tool output above"
 
 
-def check(codex, entry, pw_args=DEFAULT_PW_ARGS, node="node", cwd=REPO, workdir=None):
+def check(codex, entry, pw_args=DEFAULT_PW_ARGS, node="node", cwd=REPO, workdir=None,
+          *, sandbox="workspace-write"):
     """Run every check. Returns (problems, log lines). No model turn is started."""
     log, problems = [], []
     pin = pinned_version()
@@ -139,7 +154,7 @@ def check(codex, entry, pw_args=DEFAULT_PW_ARGS, node="node", cwd=REPO, workdir=
         return [f"no Playwright entry point: install the pinned server with "
                 f"`npm install --prefix <dir> @playwright/mcp@{pin}` and pass "
                 f"--playwright-entry <dir>/node_modules/@playwright/mcp/cli.js"], log
-    entry = Path(entry)
+    entry = Path(entry).expanduser().resolve()
     pkg = entry.parent / "package.json"
     if not entry.exists() or not pkg.exists():
         return [f"--playwright-entry {entry} is not an installed @playwright/mcp cli.js"], log
@@ -165,7 +180,8 @@ def check(codex, entry, pw_args=DEFAULT_PW_ARGS, node="node", cwd=REPO, workdir=
         srv = AppServer(codex, overrides(entry, pw_args, node), cwd, workdir / "preflight-app-server.stderr.txt")
         srv.rpc("initialize", {"clientInfo": {"name": "codex-bench-preflight", "version": "1"}})
         srv.send({"jsonrpc": "2.0", "method": "initialized"})
-        thread = srv.rpc("thread/start", {"cwd": str(cwd), "ephemeral": True})["thread"]["id"]
+        thread = srv.rpc("thread/start", {"cwd": str(cwd), "ephemeral": True,
+                                          "approvalPolicy": "never", "sandbox": sandbox})["thread"]["id"]
         log.append("codex app-server: thread started (no model turn)")
         status = srv.rpc("mcpServerStatus/list", {"threadId": thread, "serverName": "playwright"})
         servers = {d.get("name"): d for d in status.get("data") or []}
@@ -176,10 +192,10 @@ def check(codex, entry, pw_args=DEFAULT_PW_ARGS, node="node", cwd=REPO, workdir=
         if pw.get("runtimeStatus") != "connected":
             return [f"the playwright MCP server is {pw.get('runtimeStatus')}: check that "
                     f"`{node} {entry} --help` runs"], log
-        missing = [t for t in REQUIRED_TOOLS if t not in (pw.get("tools") or {})]
+        missing = [t for t in MOCK_TOOLS if t not in (pw.get("tools") or {})]
         if missing:
             return [f"Playwright does not expose {', '.join(missing)} through Codex "
-                    f"(the benchmark needs {', '.join(REQUIRED_TOOLS)}): is the entry point the pinned version?"], log
+                    "with the mock tool allowlist: is the entry point the pinned version?"], log
         log.append(f"tools through Codex: {', '.join(REQUIRED_TOOLS)} present "
                    f"({len(pw.get('tools') or {})} tools, server {(pw.get('serverInfo') or {}).get('version')})")
 

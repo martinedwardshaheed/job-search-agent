@@ -187,7 +187,8 @@ if a == ["--version"]:
 if a[:2] == ["login", "status"]:
     print("Logged in" if OPT.get("logged_in", True) else "Not logged in"); sys.exit(0 if OPT.get("logged_in", True) else 1)
 if a[:1] == ["app-server"]:
-    tools = OPT.get("tools", ["browser_navigate", "browser_snapshot", "browser_find", "browser_click"])
+    settings = dict(a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "-c")
+    tools = OPT.get("tools", json.loads(settings.get("mcp_servers.playwright.enabled_tools", "[]")))
     for line in sys.stdin:
         m = json.loads(line)
         if "id" not in m:
@@ -196,6 +197,8 @@ if a[:1] == ["app-server"]:
         if meth == "initialize":
             res = {"userAgent": "stub"}
         elif meth == "thread/start":
+            with open(os.environ["STUB_PREFLIGHT_LOG"], "w") as f:
+                json.dump({"settings": settings, "thread": prm}, f)
             res = {"thread": {"id": "t-stub"}}
         elif meth == "mcpServerStatus/list":
             res = {"data": [{"name": "playwright", "runtimeStatus": "connected",
@@ -241,6 +244,8 @@ def stub(tmp_path, monkeypatch):
     (pkg / "package.json").write_text(json.dumps({"name": "@playwright/mcp", "version": pin}), encoding="utf-8")
     exec_log = tmp_path / "exec-calls.jsonl"
     monkeypatch.setenv("STUB_EXEC_LOG", str(exec_log))
+    preflight_log = tmp_path / "preflight-call.json"
+    monkeypatch.setenv("STUB_PREFLIGHT_LOG", str(preflight_log))
     monkeypatch.delenv("CODEX_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
@@ -254,12 +259,14 @@ def stub(tmp_path, monkeypatch):
         calls = [json.loads(x) for x in exec_log.read_text().splitlines()] if exec_log.exists() else []
         return r, out, calls
     run.entry = pkg / "cli.js"
+    run.preflight_log = preflight_log
     return run
 
 
-def test_cli_keeps_codex_failures_and_exits_nonzero(stub):
+def test_cli_keeps_codex_failures_and_exits_nonzero(stub, tmp_path, monkeypatch):
     """Non-metered: the preflight passes, then every exec fails with 42."""
-    r, out, calls = stub()
+    monkeypatch.chdir(tmp_path)
+    r, out, calls = stub(entry=stub.entry.relative_to(tmp_path))
     assert r.returncode == 1, r.stdout + r.stderr
     assert "RUN FAILED: base run 1: codex exited 42" in r.stderr
     assert "stub diagnostic: model not available" in r.stderr
@@ -271,12 +278,18 @@ def test_cli_keeps_codex_failures_and_exits_nonzero(stub):
     assert (out / "base-0.stderr.txt").read_text(encoding="utf-8").startswith("stub diagnostic")
     # both refs ran with the same Playwright overrides, the sandbox that lets policy.py write, no --trust
     assert len(calls) == 2
+    preflight = json.loads(stub.preflight_log.read_text(encoding="utf-8"))
+    assert preflight["thread"]["approvalPolicy"] == "never"
+    assert preflight["thread"]["sandbox"] == "workspace-write"
+    cfg = codex_bench.codex_preflight
     for c in calls:
         assert "--ignore-user-config" in c and "--trust" not in c
         assert c[c.index("-s") + 1] == "workspace-write"
-        assert 'approval_policy="never"' in c         # exec rejects approval requests nobody can answer
-        assert any(x.startswith("mcp_servers.playwright.args=") and str(stub.entry) in x.replace("\\\\", "\\")
-                   for x in c)
+        settings = dict(c[i + 1].split("=", 1) for i, arg in enumerate(c) if arg == "-c")
+        assert settings == dict(preflight["settings"], model_reasoning_effort="medium")
+        assert json.loads(settings["approval_policy"]) == "never"
+        assert json.loads(settings["mcp_servers.playwright.args"]) == [
+            str(stub.entry.resolve()), *cfg.DEFAULT_PW_ARGS, cfg.MOCK_ORIGIN]
     strip = lambda c: [x for x in c if not x.startswith(("http", "You are running"))]  # noqa: E731
     assert [x for x in strip(calls[0]) if "wt-" not in x] == [x for x in strip(calls[1]) if "wt-" not in x]
     pre = (out / "preflight.txt").read_text(encoding="utf-8")
@@ -314,14 +327,20 @@ def test_trust_is_refused_with_ignore_user_config(stub):
     assert r.returncode == 2 and "--trust can't be combined" in r.stderr and calls == []
 
 
-def test_playwright_overrides_are_valid_toml():
+def test_playwright_overrides_are_valid_toml_and_approve_only_mock_tools(tmp_path, monkeypatch):
     tomllib = pytest.importorskip("tomllib")
-    cfg = codex_bench.codex_preflight.overrides(r"C:\pw\node_modules\@playwright\mcp\cli.js", ("--headless",))
-    values = [cfg[i + 1] for i in range(0, len(cfg), 2)]
-    doc = tomllib.loads("\n".join(v.split("=", 1)[0].replace("mcp_servers.playwright.", "") + " = "
-                                  + v.split("=", 1)[1] for v in values))
-    assert doc == {"command": "node", "args": [r"C:\pw\node_modules\@playwright\mcp\cli.js", "--headless"],
-                   "startup_timeout_sec": 120}
+    monkeypatch.chdir(tmp_path)
+    preflight = codex_bench.codex_preflight
+    cfg = preflight.overrides("pw mcp/cli.js", ("--headless", preflight.MOCK_ORIGIN))
+    doc = tomllib.loads("\n".join(cfg[1::2]))
+    assert doc["approval_policy"] == "never"
+    assert doc["features"]["apps"] is False
+    pw = doc["mcp_servers"]["playwright"]
+    assert pw["args"] == [str(tmp_path.resolve() / "pw mcp" / "cli.js"), "--headless", preflight.MOCK_ORIGIN]
+    assert pw["default_tools_approval_mode"] == "prompt"
+    assert pw["enabled_tools"] == list(preflight.MOCK_TOOLS)
+    assert pw["tools"] == {tool: {"approval_mode": "approve"} for tool in preflight.MOCK_TOOLS}
+    assert "browser_run_code" not in pw["enabled_tools"]
 
 
 def test_savings_only_when_every_run_passes():

@@ -12,18 +12,18 @@ mock site, and runs the same task with the same Codex version, model, reasoning
 effort, Playwright pin, prompt and tool configuration:
 
   codex exec --json --ephemeral --ignore-user-config -s workspace-write -m MODEL \\
-      -c model_reasoning_effort=EFFORT -c approval_policy="never" -c mcp_servers.playwright.command="node" \\
-      -c mcp_servers.playwright.args=["<pinned cli.js>", "--headless", "--isolated", ...] \\
-      -C <worktree> [--codex-arg ...] "<TASK>"
+      -c model_reasoning_effort=EFFORT -C <worktree> [--codex-arg ...] \\
+      <shared mock Playwright and approval overrides> "<TASK>"
 
 --ignore-user-config keeps the user's own config out of the result, which makes the
 worktree an untrusted project: Codex skips its .codex/config.toml, and refuses
 --trust together with --ignore-user-config. So the Playwright server is given with -c,
 identical for base and head: Node runs the locally installed, pinned
 @playwright/mcp cli.js directly (--playwright-entry), not npx.
-codex exec rejects every approval request it gets (nobody can answer), so a browser
-call that asked for one would fail: approval_policy="never" for both refs. The mock
-submission is still gated by policy.py, and the benchmark checks those verdicts.
+The shared overrides set approval_policy="never" and explicitly approve only the
+allowlisted Playwright tools for the loopback mock. This avoids prompts a nested
+exec cannot answer. The mock submission is still gated by policy.py, and the
+benchmark checks those verdicts.
 
 Before any model turn, a NON-METERED preflight (tools/bench/codex_preflight.py) checks,
 through `codex app-server` with the same -c overrides, that Playwright exposes
@@ -339,7 +339,7 @@ def wait_for(port, seconds=10):
 
 def exec_command(codex, wt, model, effort, cfg, extra, url, sandbox="workspace-write"):
     return [codex, "exec", "--json", "--ephemeral", "--ignore-user-config", "-s", sandbox, "-m", model,
-            "-c", f"model_reasoning_effort={effort}", "-c", 'approval_policy="never"', *cfg, "-C", str(wt), *extra,
+            "-c", f"model_reasoning_effort={effort}", "-C", str(wt), *extra, *cfg,
             TASK.format(url=url)]
 
 
@@ -468,7 +468,8 @@ def preflight(a, out, pw_args):
     lines, problems = [], []
     try:
         prepare_worktree(a.head, wt)
-        problems, lines = codex_preflight.check(a.codex, a.playwright_entry, pw_args, a.node, wt, out / "preflight")
+        problems, lines = codex_preflight.check(a.codex, a.playwright_entry, pw_args, a.node,
+                                               wt, out / "preflight", sandbox=a.sandbox)
     except (subprocess.CalledProcessError, OSError) as e:
         problems = [f"worktree for {a.head}: {' '.join(str(getattr(e, 'stderr', '') or e).split())[-400:]}"]
     finally:
