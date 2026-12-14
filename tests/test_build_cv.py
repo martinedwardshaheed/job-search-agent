@@ -136,3 +136,95 @@ def test_headline_number_must_be_a_fact(profile):
     build_cv.check_title(profile, {"title": "PMO Analyst | PMP"})
     profile["headline_extras"] = ["7 years in telecom"]          # 7 is a tenure fact
     build_cv.check_title(profile, {"title": "PMO Analyst | 7 years in telecom"})
+
+
+# --------------------------------------------------------------- issue #4: unsupported claims
+@pytest.mark.parametrize("field,value,msg", [
+    ("title", "PMO Analyst | Jira Certified", "Title line"),                        # a skill, not a credential
+    ("summary", "Programme Manager with executive hiring authority.", "never held"),  # never_claim title
+    ("availability_line", "Unrestricted right to work worldwide", "availability_line"),
+])
+def test_issue4_claims_each_refused_independently(profile, field, value, msg):
+    with pytest.raises(FactError, match=msg):
+        build_cv.validate(profile, {"title": "PMO Analyst", field: value})
+
+
+@pytest.mark.parametrize("text", [
+    "PMO professional, Jira certified.",
+    "Holds a certification in Power BI.",
+    "PMP and Jira certified analyst.",
+])
+def test_refuses_certification_claim_for_non_credential(profile, text):
+    with pytest.raises(FactError, match="certification"):
+        build_cv.validate(profile, {"title": "PMO Analyst", "summary": text})
+
+
+def test_refuses_never_claim_title_in_reworded_bullet(profile):
+    with pytest.raises(FactError, match="never held"):
+        check(profile, {"experience": [{"employer": NW, "bullets": [
+            {"from": 2, "text": "As Programme Manager, prepared governance packs for steering committees."}]}]})
+
+
+@pytest.mark.parametrize("text", [
+    "PMO professional with unrestricted right to work in the EU.",
+    "Eligible to work in any country.",
+])
+def test_refuses_unverified_work_authorisation_in_summary(profile, text):
+    with pytest.raises(FactError, match="work-authorisation"):
+        build_cv.validate(profile, {"title": "PMO Analyst", "summary": text})
+
+
+@pytest.mark.parametrize("title,summary", [
+    ("PMO Analyst | PMP Certified", "PMP-certified PMO professional."),
+    ("PMO Analyst | Project Management Professional (PMP) Certified", "Certified Project Management Professional."),
+    ("PMO Analyst", "Holds the PMP certification (PMI)."),
+])
+def test_real_credentials_still_pass(profile, title, summary):
+    build_cv.validate(profile, {"title": title, "summary": summary})
+
+
+def test_verified_work_authorisation_still_renders(profile, cand):
+    note = profile["work_authorization"][0]["note"]
+    build_cv.validate(profile, {"title": "PMO Analyst", "summary": f"PMO professional. {note}."})
+    v = write_variant(cand, "wa", {"key": "wa", "title": "PMO Analyst", "summary": "PMO professional."})
+    code, out = run_tool("tools/build_cv.py", cand, v)
+    assert code == 0, out
+    import docx
+    text = "\n".join(p.text for p in docx.Document(out.split("wrote ")[1].split("  (")[0]).paragraphs)
+    assert note in text
+
+
+def test_availability_override_needs_exact_approval(profile):
+    line = "Dubai-based, family visa (no sponsorship needed) · available immediately"
+    with pytest.raises(FactError, match="approved_lines"):
+        build_cv.validate(profile, {"title": "PMO Analyst", "availability_line": line})
+    profile["approved_lines"] = [line]
+    build_cv.validate(profile, {"title": "PMO Analyst", "availability_line": line})
+    # editing the approved text invalidates the approval
+    with pytest.raises(FactError, match="approved_lines"):
+        build_cv.validate(profile, {"title": "PMO Analyst", "availability_line": line + ", worldwide"})
+    # leaving it out (generated) or blank (no line) is always fine
+    build_cv.validate(profile, {"title": "PMO Analyst", "availability_line": None})
+    build_cv.validate(profile, {"title": "PMO Analyst", "availability_line": ""})
+
+
+def test_approved_authorisation_sentence_in_summary(profile):
+    s = "Holds permanent resident status in the UAE."
+    with pytest.raises(FactError):
+        build_cv.validate(profile, {"title": "PMO Analyst", "summary": s})
+    profile["approved_lines"] = [s]
+    build_cv.validate(profile, {"title": "PMO Analyst", "summary": "PMO professional. " + s})
+
+
+@pytest.mark.parametrize("field,value", [
+    ("title", "PMO Analyst | Jira Certified"),
+    ("summary", "Programme Manager with executive hiring authority."),
+    ("availability_line", "Unrestricted right to work worldwide"),
+])
+def test_issue4_pipeline_fails_at_build(cand, field, value):
+    import yaml
+    data = yaml.safe_load((cand / "cv" / "variants" / "example_variant.yaml").read_text(encoding="utf-8"))
+    data[field] = value
+    v = write_variant(cand, "bad", data)
+    code, out = run_tool("tools/build_cv.py", cand, v)
+    assert code != 0 and "REFUSED" in out

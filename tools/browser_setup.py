@@ -1,8 +1,15 @@
 """Choose how the agents drive a browser on this machine.
 
-Writes candidate/browser.yaml and, for the Playwright engines, registers a
-machine-local "playwright" MCP server with the matching options. Local scope
-overrides the shared .mcp.json for this machine only, so the repo stays unchanged.
+Writes candidate/browser.yaml (the ONE definition of the browser mode) and
+configures the runtime you use:
+
+  --runtime claude (default)  registers a machine-local "playwright" MCP server in
+                              Claude Code with the matching options. Local scope
+                              overrides the shared .mcp.json for this machine only.
+  --runtime codex             never calls Claude Code. Prints the exact
+                              [mcp_servers.playwright] block for Codex's config.toml.
+                              `python tools/selftest.py --runtime codex` then checks
+                              that Codex's config matches browser.yaml.
 
   python tools/browser_setup.py show
   python tools/browser_setup.py set playwright-profile [--browser chrome|msedge|firefox|webkit]
@@ -18,15 +25,24 @@ Add --dry-run to print what would change without changing anything, and
 Switching engines resets the Playwright options to the defaults first, so an
 option from a previous engine (e.g. --headless) never lingers.
 On Windows the server is registered as "cmd /c npx ...", which native Windows needs.
-After any change: restart Claude Code (/exit, then claude) so the browser tools reload.
+After any change: restart Claude Code or Codex so the browser tools reload.
 """
 import argparse
 import copy
+import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:
+        tomllib = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import REPO  # noqa: E402
@@ -117,6 +133,62 @@ def playwright_args(cfg):
     return args
 
 
+# ---------------------------------------------------------------- Codex
+CODEX_PROJECT = REPO / ".codex" / "config.toml"
+CODEX_USER = Path.home() / ".codex" / "config.toml"
+
+
+def codex_block(cfg):
+    """The exact Codex config for this browser.yaml."""
+    cmd = server_command(playwright_args(cfg))
+    return ("[mcp_servers.playwright]\n"
+            f"command = {json.dumps(cmd[0])}\n"
+            f"args = {json.dumps(cmd[1:])}\n"
+            "startup_timeout_sec = 120\n")
+
+
+def _unwrap(cmd):
+    return cmd[2:] if len(cmd) > 2 and cmd[0].lower() in ("cmd", "cmd.exe") and cmd[1].lower() == "/c" else cmd
+
+
+def codex_server(paths=None):
+    """(file, [command, *args]) of the playwright server Codex will load: the
+    project config of a trusted checkout first, then the user config."""
+    if tomllib is None:
+        return None, None
+    for f in paths or (CODEX_PROJECT, CODEX_USER):
+        f = Path(f)
+        if not f.exists():
+            continue
+        try:
+            srv = (tomllib.loads(f.read_text(encoding="utf-8")).get("mcp_servers") or {}).get("playwright")
+        except (tomllib.TOMLDecodeError, OSError):
+            continue
+        if srv:
+            return f, [str(srv.get("command", ""))] + [str(a) for a in srv.get("args") or []]
+    return None, None
+
+
+def codex_mismatch(cfg, paths=None):
+    """None if Codex's browser config matches browser.yaml, else the problem in words."""
+    engine = cfg.get("engine")
+    f, actual = codex_server(paths)
+    if engine == "claude-in-chrome":
+        return "engine 'claude-in-chrome' is a Claude Code extension; Codex can't use it. " \
+               "Choose a Playwright engine or manual: python tools/browser_setup.py --runtime codex set ..."
+    if not str(engine).startswith("playwright"):
+        return None                       # manual: no browser server needed
+    if tomllib is None:
+        return "can't read TOML on this Python: pip install -r tools/requirements-dev.txt"
+    if actual is None:
+        return "no [mcp_servers.playwright] in .codex/config.toml or ~/.codex/config.toml"
+    expected = playwright_args(cfg)
+    if _unwrap(actual) != expected:
+        return (f"{f} starts {' '.join(actual)!r} but browser.yaml (engine {engine}) needs "
+                f"{' '.join(server_command(expected))!r}")
+    return None
+
+
 def claude(args, dry):
     exe = shutil.which("claude")
     cmd = [exe or "claude"] + args
@@ -168,7 +240,15 @@ def cmd_set(a):
         p["browser"] = "chrome"
     cfg["can_upload_files"] = a.engine.startswith("playwright")
 
+    if a.runtime == "codex" and a.engine == "claude-in-chrome":
+        sys.exit("Claude in Chrome is a Claude Code extension; Codex can't use it. "
+                 "Choose a Playwright engine or manual.")
     save(cfg, a.dry_run)
+    if a.runtime == "codex":
+        print_codex(cfg)
+        print("\nNext:", HELP_AFTER[a.engine])
+        print("Then restart Codex and run: python tools/selftest.py --runtime codex")
+        return
     remove_local(a.dry_run)
     if a.engine.startswith("playwright"):
         rc = claude(["mcp", "add", "playwright", "-s", "local", "--"] + server_command(playwright_args(cfg)),
@@ -179,23 +259,45 @@ def cmd_set(a):
     print("Then restart Claude Code (/exit, then claude) so the browser tools reload.")
 
 
+def print_codex(cfg):
+    if not str(cfg.get("engine")).startswith("playwright"):
+        print("\nCodex: no browser server is needed for this engine. Leave or remove the "
+              "[mcp_servers.playwright] block; the agents won't drive a browser.")
+        return
+    problem = codex_mismatch(cfg)
+    if not problem:
+        print("\nCodex: the playwright server in your Codex config already matches. Nothing to change.")
+        return
+    print("\nCodex: put this block in .codex/config.toml in this checkout (replace the existing "
+          "[mcp_servers.playwright] block), or in ~/.codex/config.toml if your client can't load "
+          "project config. Keep exactly one such block per file.\n")
+    print(codex_block(cfg))
+    print(f"(now: {problem})")
+
+
 def cmd_reset(a):
-    remove_local(a.dry_run)
     cfg = load()
     cfg["engine"] = "playwright-profile"
     cfg["playwright"] = template_playwright()
     cfg["can_upload_files"] = True
     save(cfg, a.dry_run)
+    if a.runtime == "codex":
+        print_codex(cfg)
+        return
+    remove_local(a.dry_run)
     print("Back to the shared default (.mcp.json). Restart Claude Code.")
 
 
-def cmd_show():
+def cmd_show(runtime="claude"):
     cfg = load()
     origin = str(BROWSER_FILE) if BROWSER_FILE.exists() else f"default (no {BROWSER_FILE} yet)"
     print(f"engine: {cfg.get('engine')}   [{origin}]")
     print(yaml.safe_dump(cfg.get("playwright") or {}, sort_keys=False).strip())
     if cfg.get("engine", "").startswith("playwright"):
         print("server command:", " ".join(server_command(playwright_args(cfg))))
+    if runtime == "codex":
+        print_codex(cfg)
+        return
     exe = shutil.which("claude")
     if exe:
         r = subprocess.run([exe, "mcp", "get", "playwright"], cwd=REPO, capture_output=True, text=True)
@@ -205,6 +307,8 @@ def cmd_show():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--candidate-dir", default="candidate", help="workspace folder (default: candidate)")
+    ap.add_argument("--runtime", choices=["claude", "codex"], default="claude",
+                    help="which agent runtime to configure (default: claude)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("show")
     r = sub.add_parser("reset")
@@ -224,7 +328,7 @@ def main():
     a = ap.parse_args()
     set_candidate_dir(a.candidate_dir)
     if a.cmd == "show":
-        cmd_show()
+        cmd_show(a.runtime)
     elif a.cmd == "reset":
         cmd_reset(a)
     else:

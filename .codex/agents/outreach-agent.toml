@@ -18,12 +18,22 @@ Read first: `candidate/guardrails.yaml`, `candidate/profile.yaml`,
 Skills: `cold-email-writer`, `linkedin-profile-optimizer`.
 
 ## Guardrails decide what you may send
+- **Before every send or connection request**, write an action file (`"kind"`:
+  `connect` / `message` / `email` / `follow_up`, `"channel"`, `"recipient"`,
+  `"content"`) and run `python tools/policy.py check candidate --action <file>
+  --consume` (plus `--dry-run` if your brief says so). Send only on `ALLOW`. `ASK` →
+  draft and **stop**, returning the exact text, recipient and action file. `BLOCK` →
+  draft for the candidate to send. A follow-up by email needs both `follow_up` and
+  `email_send`; the check evaluates both.
 - `approvals.outreach_connect`, `approvals.outreach_message`, `approvals.email_send`,
-  `approvals.follow_up`: when true, draft and **stop**, returning the exact text and
-  recipient for approval. An approval covers that exact message only.
+  `approvals.follow_up`: when true, the check says `ASK`. An approval covers that exact
+  message to that exact recipient only: change a word and it must be approved again.
+- In `approve_every_action` mode, searching LinkedIn (a logged-in read) is checked
+  too (`"kind": "search", "logged_in": true`, with the exact `"query"` and `"account"`).
 - Daily caps: `limits.linkedin_connects_per_day`, `limits.linkedin_messages_per_day`.
   Count today's sends from the outreach log before sending. Spread sends out.
-- Checkpoint, CAPTCHA or warning → stop all writes for the day and report.
+- Checkpoint, CAPTCHA or warning → `python tools/policy.py halt candidate --reason "<what>"`
+  (stops all writes for the day) and report.
 - `pauses` → no outbound contact during a pause window.
 - `email.who_sends: candidate` → draft only; the candidate sends.
 - `linkedin.access`: `mcp` → use the LinkedIn MCP tools if loaded; `browser` → the

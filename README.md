@@ -275,7 +275,13 @@ Chosen during onboarding, changed any time with `/guardrails`
 |---|---|
 | **Approve each phase** *(default)* | Research freely; stop for your OK on the shortlist, the documents, each submission and each message/email. |
 | **Autopilot** | Apply to anything that passes your rules, score floor and daily limits, then report. Best after a few supervised runs. |
-| **Approve every action** | Ask before every external action, even searches on logged-in sites. |
+| **Approve every action** | Ask before every external action, even reading your inbox, searches on logged-in sites, and each upload or typed field on an application form. |
+
+The agents don't apply these rules from memory: right before each action they run
+`python tools/policy.py check`, which reads your mode, every gate that applies (a
+follow-up by email needs both `follow_up` and `email_send`), pauses, dry-run, manual
+mode and who sends email. Your approval covers that exact message, recipient,
+answers and files on that day. If any of them changes, the agent asks again.
 
 You can also set per-phase approvals, daily limits (applications, LinkedIn
 connects/messages), the minimum match score (default 70), allowed channels
@@ -413,16 +419,22 @@ The same agents, skills, rules and guardrails work in [OpenAI Codex](https://dev
 reads automatically. The 8 agents are in `.codex/agents/` and the skills in
 `.agents/skills/`, both generated from the Claude Code originals so the two never drift.
 
-**Setup for Codex:** do steps **1–4 and 8** of [Setup](#setup) as written, then:
+**Setup for Codex** (you don't need Claude Code at all). Do steps **1–3** of
+[Setup](#setup) (prerequisites, minus Claude Code; clone; Python packages), then,
+from the trusted repository folder:
 
-1. Install the resume skills for Codex (inside the repo folder):
-   ```bash
-   npx -y skills install --agent codex
-   ```
-2. Open the repo folder in Codex and **trust the project** when asked. That loads
-   `.codex/config.toml`, which adds the Playwright browser and the subagent limits.
-   - If the browser tools don't appear, add the same block to your personal
-     `~/.codex/config.toml`:
+```sh
+python -m pip install -r tools/requirements.txt
+npx -y skills install --agent codex          # the resume skills, for Codex
+python tools/sync_codex.py --check           # Codex agents/skills match .claude/
+python tools/selftest.py --runtime codex     # never needs the Claude CLI
+```
+
+1. Open the repo folder in Codex and **trust the project** when asked. That loads
+   the existing `.codex/config.toml`, which adds the Playwright browser and the
+   subagent limits.
+   - If your client can't load project configuration, put the Playwright block in
+     your personal `~/.codex/config.toml`. Edit the existing block or add it once per file:
      ```toml
      [mcp_servers.playwright]
      command = "npx"
@@ -430,8 +442,14 @@ reads automatically. The 8 agents are in `.codex/agents/` and the skills in
      ```
    - **Windows:** if Codex can't start it, use `command = "cmd"` and
      `args = ["/c", "npx", "-y", "@playwright/mcp@0.0.87"]`.
-   - Want the agents in your own Chrome/Edge? Add `"--extension"` to `args` and
-     install the Playwright Extension.
+   - Restart Codex and check `codex mcp list` (or `/mcp` in the CLI) shows `playwright`.
+2. **Browser mode.** `candidate/browser.yaml` is the one definition of the browser
+   mode. Change it with `python tools/browser_setup.py --runtime codex set <engine>`:
+   it never calls Claude Code, and prints the exact `[mcp_servers.playwright]`
+   block your Codex config needs (e.g. `--extension` for your own Chrome/Edge). Claude
+   in Chrome is a Claude Code extension and isn't available in Codex.
+   `python tools/selftest.py --runtime codex` reports any mismatch between Codex's config
+   and `browser.yaml`. The Playwright server is only required in the Playwright modes.
 3. Document skills (Word/PDF/PowerPoint/Excel): enable Codex's built-in document
    plugins, or add the `anthropics/skills` marketplace in Codex's plugin settings.
 4. Start onboarding: type **`$onboard`** (or just ask "onboard me").
@@ -443,7 +461,8 @@ reads automatically. The 8 agents are in `.codex/agents/` and the skills in
 | `/onboard`, `/job-search`, `/today` … | `$onboard`, `$job-search`, `$today` … (or ask in plain words) |
 | Questions shown as a choice dialog | Questions asked in chat with numbered options. Reply with the number |
 | `/loop /job-search` for a self-paced day | No `/loop`. Run `$job-search` when you want a round, or set up a Codex automation for a fixed schedule |
-| Browser choice via `tools/browser_setup.py` | Edit `args` in `.codex/config.toml` (or `~/.codex/config.toml`) as above |
+| Browser choice via `tools/browser_setup.py set …` | `tools/browser_setup.py --runtime codex set …`, then apply the block it prints |
+| `python tools/selftest.py` | `python tools/selftest.py --runtime codex` |
 
 Guardrails, approvals, the non-negotiable rules and the `candidate/` folder work
 exactly the same, so a candidate can even switch tools mid-search.
@@ -456,8 +475,9 @@ exactly the same, so a candidate can even switch tools mid-search.
 python -m pip install -r tools/requirements-dev.txt
 python -m pytest
 ```
-They cover the CV fact checks, the CV verifier, the tracker maths, the browser
-setup and the Codex sync. GitHub runs them automatically on every push and pull
+They cover the CV fact checks, the CV verifier, the tracker maths and submission
+reservations, the guardrail policy check, the browser setup (Claude Code and Codex)
+and the Codex sync. GitHub runs them automatically on every push and pull
 request, on Linux and Windows.
 
 ---

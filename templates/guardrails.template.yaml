@@ -13,7 +13,12 @@
 #                      floor and limits, then report. Use only once the
 #                      first runs look right.
 # approve_every_action Agents ask before EVERY external action, including
-#                      searches on logged-in sites.
+#                      reading your inbox, searches on logged-in sites, and
+#                      every upload or typed field on an application form.
+#
+# All of this is applied by tools/policy.py right before each action. An
+# approval covers that exact payload (recipient, text, answers, files) on that
+# day only. Dry-run, manual mode and pauses always mean zero outbound writes.
 mode: approve_each_phase
 
 # true = stop and ask first · false = go ahead, then report.
@@ -50,7 +55,8 @@ linkedin:
   access: browser                  # browser | mcp | none        (set at /onboard)
 
 # Dates when NO outbound contact goes out (holidays, travel, offer decisions).
-# Research, sweeps and drafting continue during a pause.
+# Research, sweeps and drafting continue during a pause. Nothing is submitted,
+# uploaded or sent.
 pauses: []
 #  - from: 2026-12-24
 #    to: 2026-12-28

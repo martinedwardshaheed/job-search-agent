@@ -70,3 +70,18 @@ def test_missing_credential_id_fails(cand):
     v2 = write_variant(cand, "withcert", base())
     code, out = build_and_verify(cand, v2)
     assert code == 0 and data["certifications"][0]["credential_id"] in out
+
+
+def test_verify_reruns_fact_checks_on_the_variant(cand):
+    """A CV built from a good variant, then the variant edited (issue #4): verify fails."""
+    v = cand / "cv" / "variants" / "example_variant.yaml"
+    code, out = run_tool("tools/build_cv.py", cand, v)
+    assert code == 0, out
+    docx = re.search(r"wrote (.+?\.docx)", out).group(1).strip()
+    pdf = docx[:-5] + ".pdf"
+    assert run_tool("tools/docx_to_pdf.py", docx, pdf)[0] == 0
+    data = yaml.safe_load(v.read_text(encoding="utf-8"))
+    data["availability_line"] = "Unrestricted right to work worldwide"
+    v.write_text(yaml.safe_dump(data), encoding="utf-8")
+    code, out = run_tool("tools/verify_cv.py", cand, pdf, "--variant", v)
+    assert code == 1 and "variant fact check" in out and "COVERAGE" in out

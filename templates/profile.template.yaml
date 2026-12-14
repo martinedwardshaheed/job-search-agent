@@ -42,6 +42,11 @@ lead_titles: []
 headline_extras: []
 # Titles the candidate has NEVER held and must never be presented as having held.
 never_claim_titles: []
+# Exact sentences the candidate approved word for word, for claims a rule can't
+# verify: a custom CV availability line, or a work-authorisation sentence in a
+# summary that differs from work_authorization[].note. Edit one and it must be
+# approved again (build_cv.py only accepts the exact text).
+approved_lines: []
 
 experience:                # newest first
   - employer: ""

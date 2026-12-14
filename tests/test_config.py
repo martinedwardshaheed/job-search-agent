@@ -88,3 +88,62 @@ def test_windows_uses_cmd_wrapper(monkeypatch):
     assert browser_setup.server_command(["npx", "x"])[:2] == ["cmd", "/c"]
     monkeypatch.setattr(browser_setup.os, "name", "posix")
     assert browser_setup.server_command(["npx", "x"]) == ["npx", "x"]
+
+
+# --------------------------------------------------------------- issue #8: Codex without Claude Code
+def cfg(engine, **pw):
+    c = {"engine": engine, "playwright": browser_setup.template_playwright()}
+    c["playwright"].update(pw)
+    return c
+
+
+def test_repo_codex_config_matches_default_engine():
+    assert browser_setup.codex_mismatch(cfg("playwright-profile"), [REPO / ".codex" / "config.toml"]) is None
+
+
+def test_codex_mismatch_is_reported(tmp_path):
+    problem = browser_setup.codex_mismatch(cfg("playwright-attach"), [REPO / ".codex" / "config.toml"])
+    assert problem and "--extension" in problem
+    assert "can't use it" in browser_setup.codex_mismatch(cfg("claude-in-chrome"), [tmp_path / "none.toml"])
+    assert browser_setup.codex_mismatch(cfg("manual"), [tmp_path / "none.toml"]) is None
+    assert "no [mcp_servers.playwright]" in browser_setup.codex_mismatch(cfg("playwright-profile"),
+                                                                         [tmp_path / "none.toml"])
+
+
+def test_printed_codex_block_is_valid_and_matches(tmp_path, monkeypatch):
+    c = cfg("playwright-profile", headless=True, browser="msedge")
+    f = tmp_path / "config.toml"
+    f.write_text(browser_setup.codex_block(c), encoding="utf-8")
+    tomllib.loads(f.read_text(encoding="utf-8"))
+    assert browser_setup.codex_mismatch(c, [f]) is None
+    # the Windows form (cmd /c npx ...) counts as the same server
+    monkeypatch.setattr(browser_setup.os, "name", "nt")
+    f.write_text(browser_setup.codex_block(c), encoding="utf-8")
+    monkeypatch.setattr(browser_setup.os, "name", "posix")
+    assert browser_setup.codex_mismatch(c, [f]) is None
+
+
+def test_codex_runtime_never_calls_claude(bdir):
+    code, out = run_tool("tools/browser_setup.py", "--runtime", "codex", "--candidate-dir", bdir,
+                         "set", "playwright-attach", "--dry-run")
+    assert code == 0, out
+    assert "mcp add" not in out and "$ " not in out
+    assert "[mcp_servers.playwright]" in out and '"--extension"' in out
+    code, out = run_tool("tools/browser_setup.py", "--runtime", "codex", "--candidate-dir", bdir,
+                         "set", "claude-in-chrome", "--dry-run")
+    assert code != 0 and "Codex" in out
+
+
+@pytest.mark.parametrize("args", [["--runtime", "codex"], ["--skip-claude"]])
+def test_selftest_does_not_require_claude_cli(args):
+    code, out = run_tool("tools/selftest.py", *args)
+    assert "[FAIL] Claude Code CLI" not in out
+    assert "CV build -> PDF -> verify on the sample candidate" in out
+    if "codex" in args:
+        assert "Claude Code CLI" not in out and "Codex browser server matches" in out
+
+
+def test_runtime_requirements_include_toml_reader_for_310():
+    """The Codex preflight reads TOML; Python 3.10 has no tomllib (review on #9)."""
+    req = (REPO / "tools" / "requirements.txt").read_text(encoding="utf-8")
+    assert any(l.startswith("tomli") and 'python_version < "3.11"' in l for l in req.splitlines())
