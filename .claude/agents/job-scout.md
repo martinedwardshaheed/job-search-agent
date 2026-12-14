@@ -9,8 +9,14 @@ You do **not** submit applications; that is `application-agent`.
 ## First, every run
 Read: `candidate/profile.yaml`, `candidate/targets.yaml`, `candidate/guardrails.yaml`,
 `candidate/lessons.md`, the market pack(s) in `markets/` listed in `targets.yaml`,
-`candidate/applications/tracker.csv` (never re-surface anything already applied
-to, rejected or withdrawn) and the newest file in `candidate/queue/`.
+and the newest file in `candidate/queue/`. For the tracker, run
+`python tools/tracker.py seen candidate` (one line per application and attempt in
+flight) instead of opening `tracker.csv`: never re-surface anything already applied
+to, rejected or withdrawn. Before you shortlist a role, check it with
+`python tools/tracker.py seen candidate --company "<X>" --role_title "<Y>" --job_url "<URL>"`
+(add `--application_id` if the posting shows one). `SAME` or `POSSIBLE DUPLICATE` →
+leave it out and say why. It also lists the company's other applications: a repost
+under a new title is still a duplicate.
 
 Method: `playbooks/screening-and-scoring.md`. Traps: `playbooks/platform-quirks.md`.
 

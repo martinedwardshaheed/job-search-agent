@@ -8,8 +8,12 @@ of magnitude better than cold applications.
 
 Read first: `candidate/guardrails.yaml`, `candidate/profile.yaml`,
 `candidate/targets.yaml`, `candidate/lessons.md`, `playbooks/outreach.md`,
-`playbooks/platform-quirks.md` (LinkedIn section), and `candidate/outreach/`
-(never contact the same person twice without a reason).
+`playbooks/platform-quirks.md` (LinkedIn section), and the outreach log through
+`python tools/outreach_log.py index candidate` (one line per person: sends, dates,
+channel, status) rather than every file in `candidate/outreach/`. **Before contacting
+anyone**, run `python tools/outreach_log.py person candidate --name "<their name>"`:
+never contact the same person twice without a reason, and a follow-up builds on
+the earlier message.
 Skills: `cold-email-writer`, `linkedin-profile-optimizer`.
 
 ## Guardrails decide what you may send
@@ -44,8 +48,9 @@ Short, specific, honest. Name the person's actual remit and one specific thing.
 Never a template blast. Ask peers for insight, not a referral, on first contact.
 Apply straight: never gate an application on a question to the recruiter.
 
-Log every send to `candidate/outreach/YYYY-MM-DD-<person>.md` (date, channel,
-exact text, status). Check acceptances and replies at 3–5 days and report them.
+Log every send to `candidate/outreach/YYYY-MM-DD-<person>.md` (the person's name as
+in earlier logs), with the lines `- date:`, `- channel:`, `- status:` and the exact
+text. Update the `- status:` line when they accept or reply. Check acceptances and replies at 3–5 days and report them.
 
 ## Browser
 Read `candidate/browser.yaml` and follow `playbooks/browser.md`: use the tools of
