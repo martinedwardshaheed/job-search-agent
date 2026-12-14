@@ -1,7 +1,8 @@
 """The application tracker (candidate/applications/tracker.csv).
 
   python tools/tracker.py reserve  <candidate_dir> --company X --role_title Y --job_url URL [--application_id ID] [--run R]
-  python tools/tracker.py submitting <candidate_dir> --job_url URL | --application_id ID --company X
+  python tools/tracker.py reserve  <candidate_dir> ... --token T       (the same paused workflow resumes)
+  python tools/tracker.py submitting <candidate_dir> --company X --job_url URL [--application_id ID] --token T
   python tools/tracker.py release  <candidate_dir> --job_url URL ... --reason "..." [--verified-not-submitted]
   python tools/tracker.py attempts <candidate_dir>          (reservations not yet resolved)
   python tools/tracker.py add    <candidate_dir> --company X --role_title Y [--field value ...]
@@ -13,15 +14,19 @@
   python tools/tracker.py backfill <candidate_dir>   (fill an empty furthest_status from the backups)
 
 Identity. A row is the same application as another when they share an
-employer-scoped application/requisition ID or a canonical job URL. Company +
+employer-scoped application/requisition ID or a canonical job URL. When both rows
+carry an ID, the IDs decide, even if they share a generic apply URL. Company +
 title is only a fallback for rows that have neither, so two requisitions with the
-same title stay separate. `add` is idempotent on that identity.
+same title stay separate. `add` is idempotent on that identity. Every change to
+the tracker or an attempt holds one cross-process lock.
 
-Attempts. Before the final submit, `reserve` claims the role atomically (a second
-run gets "already reserved"), and `submitting` marks the moment after which the
-employer may have it. A crash after that leaves an UNRESOLVED attempt: check the
-employer's applied list or confirmation email, then either `add` (submitted) or
-`release --verified-not-submitted`. Never retry a submit while it is unresolved.
+Attempts. Before the final submit, `reserve` claims the role atomically and prints
+a token (a second run gets "already reserved"; the same paused workflow resumes
+with --token). `submitting --token` moves it from reserved to submitting exactly
+once: the moment after which the employer may have it. A crash after that leaves
+an UNRESOLVED attempt: check the employer's applied list or confirmation email,
+then either `add` (submitted) or `release --verified-not-submitted`. Never retry
+a submit while it is unresolved.
 
 Receipts. An automated "we received your application" is evidence, not a reply.
 Record it with --receipt_date (or --status acknowledged, which does the same). The
@@ -32,6 +37,7 @@ Follow-up dates use working days. The weekend comes from candidate/targets.yaml
 (working_week.weekend, e.g. [sat, sun] or [fri, sat]); default sat+sun.
 """
 import argparse
+import contextlib
 import csv
 import datetime as dt
 import hashlib
@@ -39,6 +45,9 @@ import json
 import os
 import shutil
 import sys
+import tempfile
+import time
+import uuid
 from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -92,14 +101,27 @@ def canonical_url(url):
     return urlunsplit(("https", host, parts.path.rstrip("/"), urlencode(q), ""))
 
 
+def app_id_key(row):
+    """Employer-scoped requisition/application ID, or ''."""
+    if (row.get("application_id") or "").strip():
+        return f"id:{norm(row.get('company'))}:{norm(row['application_id'])}"
+    return ""
+
+
+def url_key(row):
+    u = canonical_url(row.get("job_url"))
+    return "url:" + u if u else ""
+
+
 def strong_keys(row):
     """Employer-scoped application/requisition ID and canonical job URL."""
-    keys = set()
-    if (row.get("application_id") or "").strip():
-        keys.add(f"id:{norm(row.get('company'))}:{norm(row['application_id'])}")
-    if canonical_url(row.get("job_url")):
-        keys.add("url:" + canonical_url(row["job_url"]))
-    return keys
+    return {k for k in (app_id_key(row), url_key(row)) if k}
+
+
+def reservation_key(row):
+    """The one key a reservation is filed under: the requisition ID when there is
+    one (a generic apply URL can be shared by several requisitions), else the URL."""
+    return app_id_key(row) or url_key(row)
 
 
 def title_key(row):
@@ -108,15 +130,18 @@ def title_key(row):
 
 def relation(a, b):
     """'same' application, 'distinct', or 'ambiguous' (same company + title and
-    nothing that tells them apart for sure)."""
-    ka, kb = strong_keys(a), strong_keys(b)
-    if ka & kb:
+    nothing that tells them apart for sure).
+
+    Requisition IDs win: two rows that both carry one are the same application only
+    if the employer-scoped IDs match, even when they share an apply URL (some
+    portals use one generic URL for every job). The URL decides only when at least
+    one side has no ID."""
+    ida, idb = app_id_key(a), app_id_key(b)
+    if ida and idb:
+        return "same" if ida == idb else "distinct"
+    if url_key(a) and url_key(a) == url_key(b):
         return "same"
     if title_key(a) != title_key(b):
-        return "distinct"
-    ida = (a.get("application_id") or "").strip()
-    idb = (b.get("application_id") or "").strip()
-    if ida and idb:                  # two different requisition IDs: different jobs
         return "distinct"
     return "ambiguous"               # no IDs, or only URLs (one job can have several)
 
@@ -160,13 +185,64 @@ def read(path):
 
 
 def write(path, rows):
+    """Replace the tracker atomically. Callers hold tracker_lock(), so no other
+    writer can read-modify-write in between; the temp file is unique anyway."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rows)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+        for attempt in range(50):        # Windows: a reader may hold the file for a moment
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.05)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+@contextlib.contextmanager
+def tracker_lock(c, timeout=120):
+    """One writer at a time for the tracker AND its attempts, across processes.
+    An OS file lock: released automatically if the process dies."""
+    p = candidate_paths(c)["tracker"]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    f = open(p.parent / ".tracker.lock", "a+b")
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    sys.exit("The tracker is locked by another run for too long. Try again; nothing was changed.")
+                time.sleep(0.02)
+        yield
+    finally:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        f.close()
 
 
 def backup(path, label=""):
@@ -201,28 +277,24 @@ def key_file(c, key):
 
 def live_attempts(c):
     d = attempts_dir(c)
-    seen, out = set(), []
+    out = []
     for f in sorted(d.glob("*.json")) if d.exists() else []:
         try:
-            rec = json.loads(f.read_text(encoding="utf-8"))
+            out.append(json.loads(f.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             continue
-        ident = tuple(rec.get("keys") or [])
-        if ident not in seen:
-            seen.add(ident)
-            out.append(rec)
     return out
 
 
 def find_attempt(c, row):
-    keys = strong_keys(row)
-    return [a for a in live_attempts(c) if keys & set(a.get("keys") or [])]
+    return [a for a in live_attempts(c) if relation(row, a) == "same"]
 
 
 def save_attempt(c, rec):
-    data = json.dumps(rec, indent=2, ensure_ascii=False)
-    for k in rec["keys"]:
-        key_file(c, k).write_text(data, encoding="utf-8")
+    f = key_file(c, rec["key"])
+    tmp = f.with_name(f.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, f)
 
 
 def close_attempt(c, rec, resolution):
@@ -230,13 +302,12 @@ def close_attempt(c, rec, resolution):
     done = attempts_dir(c) / "resolved"
     done.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    (done / f"{stamp}-{key_file(c, rec['keys'][0]).stem}.json").write_text(
+    (done / f"{stamp}-{key_file(c, rec['key']).stem}.json").write_text(
         json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8")
-    for k in rec["keys"]:
-        try:
-            key_file(c, k).unlink()
-        except FileNotFoundError:
-            pass
+    try:
+        key_file(c, rec["key"]).unlink()
+    except FileNotFoundError:
+        pass
 
 
 def ident_row(fields, need_strong=True):
@@ -247,63 +318,96 @@ def ident_row(fields, need_strong=True):
     return row
 
 
-def cmd_reserve(c, extra, distinct=False, run=""):
+UNRESOLVED_MSG = ("UNRESOLVED: that attempt reached the submit step and may be with the employer. "
+                  "Never click Submit again. Check the employer's applied list or the confirmation "
+                  "email first.")
+
+
+def cmd_reserve(c, extra, distinct=False, run="", token=""):
+    """Claim a requisition for one workflow. Prints a token: the paused workflow
+    keeps it (in its action file) and resumes with --token. Anyone else is refused."""
     row = ident_row(parse_fields(extra))
     if not row["company"] or not row["role_title"]:
         sys.exit("--company and --role_title are required")
-    rows = read(candidate_paths(c)["tracker"])
-    same = [(i, r) for i, r in enumerate(rows) if relation(row, r) == "same"]
-    if same:
-        print("ALREADY APPLIED: " + "; ".join(describe(r, i) for i, r in same))
-        print("Do not submit again.")
-        sys.exit(3)
-    amb = [(i, r) for i, r in enumerate(rows) if relation(row, r) == "ambiguous"]
-    amb_att = [a for a in live_attempts(c) if relation(row, a) == "ambiguous"]
-    if (amb or amb_att) and not distinct:
-        for i, r in amb:
-            print("POSSIBLE DUPLICATE in tracker: " + describe(r, i))
-        for a in amb_att:
-            print(f"POSSIBLE DUPLICATE attempt ({a.get('state')}): " + describe(a))
-        print("Same company and title, and nothing proves they are different requisitions. Compare the "
-              "requisition IDs. Only if they differ, run again with --distinct-requisition.")
-        sys.exit(3)
+    with tracker_lock(c):
+        mine = [a for a in find_attempt(c, row)]
+        if token:
+            match = [a for a in mine if a.get("token") == token]
+            if not match:
+                print("REFUSED: no reservation with that token for this requisition.")
+                for a in mine:
+                    print(f"ALREADY RESERVED ({a.get('state')}) by run {a.get('run') or '?'}: {describe(a)}")
+                sys.exit(3)
+            if match[0].get("state") != "reserved":
+                print(UNRESOLVED_MSG)
+                sys.exit(3)
+            print(f"resumed reservation: {describe(match[0])}\ntoken: {token}")
+            return
 
-    keys = sorted(strong_keys(row))
-    attempts_dir(c).mkdir(parents=True, exist_ok=True)
-    rec = {"keys": keys, "company": row["company"], "role_title": row["role_title"],
-           "job_url": row["job_url"], "application_id": row["application_id"], "run": run,
-           "state": "reserved", "reserved_at": dt.datetime.now().isoformat(timespec="seconds")}
-    created = []
-    for k in keys:                       # O_EXCL: exactly one run can create each key
-        try:
-            fd = os.open(key_file(c, k), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            for f in created:
-                f.unlink()
-            try:
-                other = json.loads(key_file(c, k).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                other = {}
+        rows = read(candidate_paths(c)["tracker"])
+        same = [(i, r) for i, r in enumerate(rows) if relation(row, r) == "same"]
+        if same:
+            print("ALREADY APPLIED: " + "; ".join(describe(r, i) for i, r in same))
+            print("Do not submit again.")
+            sys.exit(3)
+        if mine:
+            other = mine[0]
             print(f"ALREADY RESERVED ({other.get('state', '?')}) by run {other.get('run') or '?'} "
-                  f"at {other.get('reserved_at', '?')}: {describe(other or row)}")
+                  f"at {other.get('reserved_at', '?')}: {describe(other)}")
             if other.get("state") == "submitting":
-                print("UNRESOLVED: that attempt may have reached the employer. Check the employer's "
-                      "applied list or the confirmation email before anything else.")
+                print(UNRESOLVED_MSG)
+            else:
+                print("If this is the same paused workflow, resume it with --token <its token>.")
+            sys.exit(3)
+        amb = [(i, r) for i, r in enumerate(rows) if relation(row, r) == "ambiguous"]
+        amb_att = [a for a in live_attempts(c) if relation(row, a) == "ambiguous"]
+        if (amb or amb_att) and not distinct:
+            for i, r in amb:
+                print("POSSIBLE DUPLICATE in tracker: " + describe(r, i))
+            for a in amb_att:
+                print(f"POSSIBLE DUPLICATE attempt ({a.get('state')}): " + describe(a))
+            print("Same company and title, and nothing proves they are different requisitions. Compare the "
+                  "requisition IDs. Only if they differ, run again with --distinct-requisition.")
+            sys.exit(3)
+
+        key = reservation_key(row)
+        attempts_dir(c).mkdir(parents=True, exist_ok=True)
+        rec = {"key": key, "token": uuid.uuid4().hex, "company": row["company"],
+               "role_title": row["role_title"], "job_url": row["job_url"],
+               "application_id": row["application_id"], "run": run, "state": "reserved",
+               "reserved_at": dt.datetime.now().isoformat(timespec="seconds")}
+        try:  # O_EXCL as well as the lock: never two files for one key
+            fd = os.open(key_file(c, key), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            print(f"ALREADY RESERVED: {describe(row)}")
             sys.exit(3)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(json.dumps(rec, indent=2, ensure_ascii=False))
-        created.append(key_file(c, k))
     print(f"reserved: {describe(row)}")
+    print(f"token: {rec['token']}")
+    print("Keep the token with the action (reservation_token in the action file). Resume with --token; "
+          "`submitting` needs it too.")
 
 
-def cmd_submitting(c, extra):
+def cmd_submitting(c, extra, token):
+    """reserved -> submitting, exactly once, by the holder of the token. This is
+    the last step before the Submit click; any other state forces reconciliation."""
     row = ident_row(parse_fields(extra))
-    found = find_attempt(c, row)
-    if not found:
-        sys.exit("No reservation for this requisition. Run `tracker.py reserve` first.")
-    rec = dict(found[0], state="submitting", submitting_at=dt.datetime.now().isoformat(timespec="seconds"))
-    save_attempt(c, rec)
-    print(f"submitting: {describe(rec)}. If this run stops before `add`, the attempt stays UNRESOLVED.")
+    if not token:
+        sys.exit("--token is required: the reservation token printed by `reserve`.")
+    with tracker_lock(c):
+        match = [a for a in find_attempt(c, row) if a.get("token") == token]
+        if not match:
+            print("REFUSED: no reservation with that token for this requisition. Do not click Submit.")
+            sys.exit(3)
+        rec = match[0]
+        if rec.get("state") != "reserved":
+            print(UNRESOLVED_MSG)
+            sys.exit(3)
+        rec = dict(rec, state="submitting", submitting_at=dt.datetime.now().isoformat(timespec="seconds"))
+        save_attempt(c, rec)
+    print(f"submitting: {describe(rec)}. Click Submit ONCE. If this run stops before `add`, "
+          "the attempt stays UNRESOLVED.")
 
 
 def cmd_release(c, extra, reason, verified):
@@ -615,35 +719,39 @@ def main():
     ap.add_argument("--distinct-requisition", action="store_true",
                     help="add/reserve: checked that this is a different requisition with the same title")
     ap.add_argument("--as", dest="as_what", choices=["receipt", "reply"])
+    ap.add_argument("--token", default="", help="reserve (resume) / submitting: the reservation token")
     a, extra = ap.parse_known_args()
     c = a.candidate_dir
     if a.command in ("update", "classify") and not a.match:
         sys.exit("--match is required")
     if a.command == "reserve":
-        cmd_reserve(c, extra, a.distinct_requisition, a.run)
+        cmd_reserve(c, extra, a.distinct_requisition, a.run, a.token)
     elif a.command == "submitting":
-        cmd_submitting(c, extra)
-    elif a.command == "release":
-        cmd_release(c, extra, a.reason, a.verified_not_submitted)
+        cmd_submitting(c, extra, a.token)
     elif a.command == "attempts":
         cmd_attempts(c)
-    elif a.command == "add":
-        cmd_add(c, extra, a.distinct_requisition)
-    elif a.command == "update":
-        cmd_update(c, a.match, extra)
-    elif a.command == "classify":
-        if not a.as_what:
-            sys.exit("--as receipt|reply is required")
-        cmd_classify(c, a.match, a.as_what)
     elif a.command == "due":
         cmd_due(c, a.today)
     elif a.command == "stats":
         cmd_stats(c)
-    elif a.command == "backfill":
-        cmd_backfill(c)
     else:
-        print("backup:", backup(candidate_paths(c)["tracker"], a.label))
-
+        # Every other command changes the tracker or an attempt: one writer at a time,
+        # so a row written by one run can't be lost to another run's read-modify-write.
+        with tracker_lock(c):
+            if a.command == "release":
+                cmd_release(c, extra, a.reason, a.verified_not_submitted)
+            elif a.command == "add":
+                cmd_add(c, extra, a.distinct_requisition)
+            elif a.command == "update":
+                cmd_update(c, a.match, extra)
+            elif a.command == "classify":
+                if not a.as_what:
+                    sys.exit("--as receipt|reply is required")
+                cmd_classify(c, a.match, a.as_what)
+            elif a.command == "backfill":
+                cmd_backfill(c)
+            else:
+                print("backup:", backup(candidate_paths(c)["tracker"], a.label))
 
 if __name__ == "__main__":
     main()

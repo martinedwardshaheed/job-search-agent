@@ -5,8 +5,8 @@ argument-hint: "[days, default 3]"
 ---
 
 1. In `approve_every_action` mode, reading mail needs approval first: run
-   `python tools/policy.py check candidate --action <file>` (`"kind": "inbox_read"`)
-   and stop on `ASK`.
+   `python tools/policy.py check candidate --action <file>` (`"kind": "inbox_read"`,
+   with the `"account"` (mailbox) and the exact `"query"`) and stop on `ASK`.
    How to read mail: `candidate/guardrails.yaml → email.provider_access`
    (`browser` / `connector` / `none`). In the browser, open a **new page from the
    browser context**, search, read, then close it. Never take over a tab another

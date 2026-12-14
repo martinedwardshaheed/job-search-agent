@@ -141,3 +141,9 @@ def test_selftest_does_not_require_claude_cli(args):
     assert "CV build -> PDF -> verify on the sample candidate" in out
     if "codex" in args:
         assert "Claude Code CLI" not in out and "Codex browser server matches" in out
+
+
+def test_runtime_requirements_include_toml_reader_for_310():
+    """The Codex preflight reads TOML; Python 3.10 has no tomllib (review on #9)."""
+    req = (REPO / "tools" / "requirements.txt").read_text(encoding="utf-8")
+    assert any(l.startswith("tomli") and 'python_version < "3.11"' in l for l in req.splitlines())

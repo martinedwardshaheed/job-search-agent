@@ -1,5 +1,6 @@
 """tracker.py: rows, follow-ups and an honest reply rate."""
 import csv
+import re
 import subprocess
 import sys
 
@@ -148,6 +149,12 @@ URL = "https://careers.fabrikam.example/jobs/123?utm_source=linkedin"
 REQ = ["--company", "Fabrikam", "--role_title", "PMO Analyst", "--job_url", URL]
 
 
+def reserve_token(cand, *extra):
+    code, out = run_tool(T, "reserve", cand, *REQ, *extra)
+    assert code == 0, out
+    return re.search(r"token: (\S+)", out).group(1)
+
+
 def test_add_is_idempotent_on_requisition(cand):
     add(cand, "Fabrikam", "PMO Analyst", application_id="R-123", job_url=URL)
     # a retry after a crash, with the URL written slightly differently
@@ -168,8 +175,8 @@ def test_same_title_different_requisitions_are_both_tracked(cand):
 
 def test_interrupted_submission_recovers_to_one_row(cand):
     # Run 1 reserves, starts the submit, the employer accepts it... and the session dies.
-    assert run_tool(T, "reserve", cand, *REQ, "--run", "run-1")[0] == 0
-    assert run_tool(T, "submitting", cand, *REQ)[0] == 0
+    tok = reserve_token(cand, "--run", "run-1")
+    assert run_tool(T, "submitting", cand, *REQ, "--token", tok)[0] == 0
     # The resumed run (or a second run) must not be able to submit again.
     code, out = run_tool(T, "reserve", cand, *REQ, "--run", "run-2")
     assert code == 3 and "ALREADY RESERVED" in out and "UNRESOLVED" in out
@@ -192,8 +199,8 @@ def test_interrupted_submission_recovers_to_one_row(cand):
 
 
 def test_verified_not_submitted_can_be_released_and_retried(cand):
-    assert run_tool(T, "reserve", cand, *REQ)[0] == 0
-    assert run_tool(T, "submitting", cand, *REQ)[0] == 0
+    tok = reserve_token(cand)
+    assert run_tool(T, "submitting", cand, *REQ, "--token", tok)[0] == 0
     code, out = run_tool(T, "release", cand, *REQ, "--verified-not-submitted",
                          "--reason", "not in the applied list; no confirmation email after 24h")
     assert code == 0, out
@@ -314,3 +321,76 @@ def test_update_matches_by_requisition(cand):
                          "--status", "interview")
     assert code == 0, out
     assert [r["status"] for r in rows(cand)] == ["applied", "interview"]
+
+
+# --------------------------------------------------------------- review: tokens, one-shot submit, locking, ID precedence
+
+
+def test_approved_workflow_resumes_its_own_reservation(cand):
+    tok = reserve_token(cand, "--run", "run-1")
+    # a fresh agent dispatched with the approved action file resumes with the token
+    code, out = run_tool(T, "reserve", cand, *REQ, "--run", "run-1", "--token", tok)
+    assert code == 0 and "resumed" in out, out
+    # a new run, or a wrong token, is still refused
+    assert run_tool(T, "reserve", cand, *REQ, "--run", "run-1")[0] == 3
+    assert run_tool(T, "reserve", cand, *REQ, "--token", "not-the-token")[0] == 3
+
+
+def test_submitting_is_one_shot_and_needs_the_token(cand):
+    tok = reserve_token(cand)
+    code, out = run_tool(T, "submitting", cand, *REQ)
+    assert code != 0 and "token" in out
+    assert run_tool(T, "submitting", cand, *REQ, "--token", "wrong")[0] == 3
+    assert run_tool(T, "submitting", cand, *REQ, "--token", tok)[0] == 0
+    code, out = run_tool(T, "submitting", cand, *REQ, "--token", tok)
+    assert code == 3 and "UNRESOLVED" in out
+    # nor can it be resumed into another click
+    code, out = run_tool(T, "reserve", cand, *REQ, "--token", tok)
+    assert code == 3 and "UNRESOLVED" in out
+
+
+def test_concurrent_submitting_only_one_wins(cand):
+    tok = reserve_token(cand)
+    procs = [subprocess.Popen([sys.executable, T, "submitting", str(cand), *REQ, "--token", tok],
+                              cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(6)]
+    codes = [p.wait() for p in procs]
+    assert codes.count(0) == 1 and codes.count(3) == 5
+
+
+def test_concurrent_adds_of_distinct_requisitions_all_land(cand):
+    n = 30
+    procs = [subprocess.Popen([sys.executable, T, "add", str(cand), "--company", "Fabrikam",
+                               "--role_title", "PMO Analyst", "--application_id", f"R-{i}"],
+                              cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for i in range(n)]
+    outs = [(p.wait(), p.stdout.read().decode()) for p in procs]
+    assert all(code == 0 for code, _ in outs), [o for c, o in outs if c]
+    assert sorted(r["application_id"] for r in rows(cand)) == sorted(f"R-{i}" for i in range(n))
+    assert not list((cand / "applications").glob("*.tmp"))
+
+
+def test_conflicting_requisition_ids_beat_a_shared_apply_url(cand):
+    generic = "https://careers.fabrikam.example/apply"
+    add(cand, "Fabrikam", "PMO Analyst", application_id="ATS-1", job_url=generic)
+    code, out = run_tool(T, "add", cand, "--company", "Fabrikam", "--role_title", "PMO Analyst",
+                         "--application_id", "ATS-2", "--job_url", generic)
+    assert code == 0 and "already recorded" not in out, out
+    assert len(rows(cand)) == 2
+    # reservations follow the same rule
+    code, out = run_tool(T, "reserve", cand, "--company", "Fabrikam", "--role_title", "PMO Analyst",
+                         "--application_id", "ATS-3", "--job_url", generic)
+    assert code == 0, out
+    code, out = run_tool(T, "reserve", cand, "--company", "Fabrikam", "--role_title", "PMO Analyst",
+                         "--application_id", "ATS-4", "--job_url", generic)
+    assert code == 0, out
+
+
+def test_backfill_shared_url_does_not_merge_distinct_ids(cand):
+    apps = cand / "applications"
+    url = "https://careers.example/apply"
+    write_rows(apps / "tracker.csv.bak-20260110-update", [{"application_id": "A-1", "job_url": url,
+                                                           "status": "interview"}])
+    write_rows(apps / "tracker.csv", [{"application_id": "A-1", "job_url": url, "status": "rejected"},
+                                      {"application_id": "B-2", "job_url": url, "status": "rejected"}])
+    run_tool(T, "backfill", cand)
+    by = {r["application_id"]: r["furthest_status"] for r in rows(cand)}
+    assert by == {"A-1": "interview", "B-2": ""}

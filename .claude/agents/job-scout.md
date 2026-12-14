@@ -24,7 +24,9 @@ Only then score, with the `job-description-analyzer` skill and the rubric.
 ## Logged-in searches
 Searches on LinkedIn or job boards where the candidate is logged in are visible to
 those platforms. Before each one, run `python tools/policy.py check candidate --action <file>`
-with `{"kind": "search", "channel": "<linkedin|board>", "logged_in": true, "target": "<site + query>"}`.
+with `{"id", "kind": "search", "channel": "<linkedin|board>", "via": "browser", "account": "<login>",
+"logged_in": true, "target": "<search URL>", "query": "<exact query and filters>"}`.
+An approval covers that exact search: another query, site or account asks again.
 In `approve_every_action` mode that returns `ASK` unless the candidate approved that
 exact search: then stop and return the searches you want to run. Public web searches
 and public pages need no approval. `BLOCK` (manual mode) → public pages only.

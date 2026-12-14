@@ -29,11 +29,13 @@ ratios tell you whether the positioning works.
 (per employer) or a canonical job URL, not when they share a title: an employer
 can have two "PMO Analyst" requisitions. `tracker.py add` is idempotent on that
 identity, and refuses a same-title row it can't tell apart until you give the
-requisition ID. Backfill, updates (`--match "application_id=..."`) and
+requisition ID. When both rows have a requisition ID, the IDs decide, even if
+they share a generic apply URL. Backfill, updates (`--match "application_id=..."`) and
 reservations use the same identity.
 
-**Attempts.** `tracker.py reserve` before Submit, `submitting` right before the
-click, `add` after verifying. A run that dies in between leaves an UNRESOLVED
+**Attempts.** `tracker.py reserve` before Submit (it prints a token; the same
+paused workflow resumes with `--token`, anyone else is refused), `submitting --token`
+right before the click (once per reservation), `add` after verifying. A run that dies in between leaves an UNRESOLVED
 attempt that `due`, `stats` and `attempts` show until the employer's applied list or
 a confirmation email settles it.
 

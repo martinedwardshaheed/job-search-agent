@@ -9,9 +9,11 @@ LinkedIn or job-board search). Describe the action in a small JSON file:
     "id": "2026-12-14-fabrikam-apply",        # stable name for this action
     "kind": "submit",                          # see KINDS below
     "channel": "portal",                       # portal | email | linkedin | board | web
-    "via": "browser",                          # browser | connector | mcp
+    "via": "browser",                          # browser | connector | mcp (the provider)
+    "account": "",                             # which of the candidate's accounts / mailboxes
     "logged_in": true,                         # reads: is this a logged-in site?
     "target": "https://careers.example.com/job/123/apply",
+    "query": "",                               # searches / inbox reads: the exact query
     "recipient": "",                           # person / address it goes to, if any
     "content": "",                             # exact message text, if any
     "answers": {"Notice period": "Immediate"}, # exact form answers, if any
@@ -30,8 +32,9 @@ LinkedIn or job-board search). Describe the action in a small JSON file:
   20 BLOCK  never do it now (dry-run, manual mode, a pause, a halt, candidate sends email
             themselves, ...). Prepare a draft / fill sheet instead.
 
-An approval is bound to a fingerprint of the phase(s), target, recipient, content,
-answers and the bytes of every attachment. Change any of them and the approval no
+An approval is bound to a fingerprint of the action's id and kind, the phase(s),
+channel, provider (via), account, target, query, recipient, content, answers and
+the bytes of every attachment. Change any of them and the approval no
 longer matches: `check` says what changed and asks again. Approvals expire at the
 end of the day they were given. `--consume` (use it on the final submit/send)
 marks the approval used so it can't be replayed.
@@ -68,7 +71,11 @@ KINDS = {
 # The channel a message goes out on adds that channel's own gate.
 CHANNEL_PHASES = {"email": "email_send", "linkedin": "outreach_message"}
 MESSAGE_KINDS = {"message", "email", "follow_up"}
-BOUND = ("phases", "target", "recipient", "content", "answers", "attachments")
+# Everything an approval is bound to. Two actions that differ in any of these are
+# different actions, even at the same URL (a read is not a search; another query,
+# account or provider is another action).
+BOUND = ("id", "kind", "phases", "channel", "via", "account", "logged_in", "target", "query",
+         "recipient", "content", "answers", "attachments")
 
 
 class PolicyError(Exception):
@@ -105,10 +112,17 @@ def file_digest(path, root):
 
 
 def payload(action, root):
-    """The parts an approval is bound to."""
+    """The parts an approval is bound to (BOUND)."""
     return {
+        "id": str(action.get("id") or ""),
+        "kind": action["kind"],
         "phases": sorted(phases_for(action)),
+        "channel": (action.get("channel") or "").strip().lower(),
+        "via": (action.get("via") or "browser").strip().lower(),
+        "account": (action.get("account") or "").strip().lower(),
+        "logged_in": bool(action.get("logged_in")) or action["kind"] == "inbox_read",
         "target": action.get("target") or "",
+        "query": action.get("query") or "",
         "recipient": (action.get("recipient") or "").strip().lower(),
         "content": action.get("content") or "",
         "answers": action.get("answers") or {},

@@ -24,7 +24,7 @@ Skills: `cold-email-writer`, `linkedin-profile-optimizer`.
   `approvals.follow_up`: when true, the check says `ASK`. An approval covers that exact
   message to that exact recipient only: change a word and it must be approved again.
 - In `approve_every_action` mode, searching LinkedIn (a logged-in read) is checked
-  too (`"kind": "search", "logged_in": true`).
+  too (`"kind": "search", "logged_in": true`, with the exact `"query"` and `"account"`).
 - Daily caps: `limits.linkedin_connects_per_day`, `limits.linkedin_messages_per_day`.
   Count today's sends from the outreach log before sending. Spread sends out.
 - Checkpoint, CAPTCHA or warning → `python tools/policy.py halt candidate --reason "<what>"`

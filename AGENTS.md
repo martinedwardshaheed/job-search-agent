@@ -96,8 +96,10 @@ python tools/policy.py check candidate --action <file> [--dry-run] [--consume on
   `follow_up` and `email_send`), channel settings, manual/dry-run, pauses and
   `email.who_sends`.
 - Only after the candidate approves in chat: `python tools/policy.py approve candidate --action <file>`.
-  The approval is bound to the payload. A changed recipient, text, answer or
-  attachment (its bytes are hashed) no longer matches, and `check` asks again.
+  The approval is bound to the exact action: its id and kind, channel, provider,
+  account, target, query, recipient, text, answers and attachments (their bytes are
+  hashed). Change any of them and `check` asks again. Approving a read never covers
+  a search at the same URL.
 - Uploads and typed fields can reach an employer before Submit (autosave), so they
   are checked like the submit itself.
 - A platform warning → `python tools/policy.py halt candidate --reason "..."`:
@@ -105,8 +107,11 @@ python tools/policy.py check candidate --action <file> [--dry-run] [--consume on
 
 ### No double submissions
 
-Before the final submit: `tracker.py reserve` (claims the requisition for this
-run; a second run is refused), then `tracker.py submitting` right before the click.
+Before the final submit: `tracker.py reserve` claims the requisition and prints a
+token. Another run is refused. The same paused workflow resumes with `--token`, kept
+in its action file. Right before the click, `tracker.py submitting --token` moves it
+from reserved to submitting exactly once. Any other state means don't click.
+All tracker changes hold one cross-process lock.
 After verifying: `tracker.py add` (idempotent). After an interruption, an
 **UNRESOLVED** attempt (`tracker.py attempts`) is never retried until the employer's
 applied list or confirmation email settles it. If still unclear, ask the candidate.

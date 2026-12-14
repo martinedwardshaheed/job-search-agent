@@ -12,8 +12,9 @@ Assessments and interview invitations **expire**. If you report a study plan
 without checking the inbox, you have failed the task.
 
 In `approve_every_action` mode, reading the inbox is a logged-in read: run
-`python tools/policy.py check candidate --action <file>` with `{"kind": "inbox_read",
-"channel": "email", "via": "<browser|connector>", "target": "<mailbox and search>"}`
+`python tools/policy.py check candidate --action <file>` with `{"id", "kind": "inbox_read",
+"channel": "email", "via": "<browser|connector>", "account": "<mailbox>",
+"target": "<mail URL>", "query": "<exact search>"}`
 first. On `ASK`, return the exact read you want to make and stop. The candidate
 approves it (or pastes the mail).
 

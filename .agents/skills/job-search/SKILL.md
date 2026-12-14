@@ -92,7 +92,8 @@ employer before Submit. The agent reads the form, prepares every answer and the
 exact files, and returns "ready to fill and submit" with the action file. Present
 the answers, the files and the apply URL. On approval, record it (`policy.py approve`),
 then continue that agent (SendMessage, if your Claude Code version has it) or dispatch
-a fresh `application-agent` with the approved action file and the instruction
+a fresh `application-agent` with the approved action file (it carries the
+`reservation_token`, so the agent resumes its own reservation) and the instruction
 "approved: fill, submit and verify". The agent re-checks the policy before each
 upload and before Submit. A form that asks something new, or a changed file, makes
 the check return `ASK` again: present the new payload. Anything it flags (CAPTCHA,

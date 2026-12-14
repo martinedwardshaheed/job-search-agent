@@ -190,3 +190,32 @@ def test_approval_is_single_use_with_consume_and_expires(pol):
 def test_missing_attachment_blocks(pol):
     code, out = check(pol, action(pol, "u", **(APPLY | {"attachments": ["cv/out/nope.pdf"]})))
     assert code == 20 and "not found" in out
+
+
+# --------------------------------------------------------------- review: bind consent to the exact action
+def test_approval_does_not_cover_a_different_action_at_the_same_url(pol):
+    guard(pol, mode="approve_every_action")
+    url = "https://linkedin.com/jobs/search"
+    read = action(pol, "read-1", kind="read", channel="linkedin", logged_in=True, target=url)
+    approve(pol, read)
+    assert check(pol, read)[0] == 0
+    code, out = check(pol, action(pol, "search-2", kind="search", channel="linkedin", logged_in=True, target=url))
+    assert code == 10, out
+
+
+@pytest.mark.parametrize("field,old,new", [
+    ("query", "pmo analyst dubai", "pmo analyst riyadh"),
+    ("account", "candidate@gmail.example", "other@gmail.example"),
+    ("via", "connector", "browser"),
+    ("channel", "linkedin", "board"),
+])
+def test_approval_bound_to_query_account_and_provider(pol, field, old, new):
+    guard(pol, mode="approve_every_action")
+    base = dict(kind="search", channel="linkedin", via="browser", logged_in=True,
+                target="https://linkedin.com/jobs/search", account="candidate@gmail.example",
+                query="pmo analyst dubai")
+    a = action(pol, "s", **(base | {field: old}))
+    approve(pol, a)
+    assert check(pol, a)[0] == 0
+    code, out = check(pol, action(pol, "s", **(base | {field: new})))
+    assert code == 10 and field in out, out

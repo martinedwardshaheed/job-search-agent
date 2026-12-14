@@ -27,17 +27,25 @@ Skill: `application-form-filler`.
   record wording, references): **stop before typing anything** and return the exact question.
 
 ## Order of work (no double submissions, no write before approval)
-1. **Reserve the role**: `python tools/tracker.py reserve candidate --company "<X>" --role_title "<Y>"
-   --job_url "<final apply URL>" [--application_id "<requisition ID>"] --run <run id>`.
-   `ALREADY APPLIED`, `ALREADY RESERVED` or `POSSIBLE DUPLICATE` → **stop** and report it.
-   Never submit a role another run holds or one with an UNRESOLVED attempt. Use
-   `--distinct-requisition` only after you compared requisition IDs and they differ.
+1. **Reserve the role**, or resume your own reservation:
+   - **Resuming an approved application** (your brief gives an action file with a
+     `reservation_token`): `python tools/tracker.py reserve candidate --company "<X>"
+     --role_title "<Y>" --job_url "<URL>" [--application_id "<ID>"] --token <reservation_token>`.
+     `resumed reservation` → continue. Anything else → **stop** and report it.
+   - **New application**: the same command with `--run <run id>` and no token. It
+     prints `token: <...>`: keep it as `reservation_token` in the action file (step 3).
+     It's what lets the approved workflow resume, and `submitting` needs it.
+   `ALREADY APPLIED`, `ALREADY RESERVED`, `UNRESOLVED` or `POSSIBLE DUPLICATE` → **stop**
+   and report it. Never submit a role another workflow holds or one with an UNRESOLVED
+   attempt. Use `--distinct-requisition` only after you compared requisition IDs and they differ.
 2. **Read the form without typing into it.** Note every question, then prepare every
    answer (rules above) and choose the exact files: the **correct tailored CV** and
    letter from your brief, not a leftover from another application.
 3. **Write the action file** `candidate/state/actions/<date>-<company>-apply.json`:
-   `{"id", "kind": "submit", "channel", "target": <apply URL>, "answers": {question: answer},
-   "attachments": [CV, letter], "summary"}`.
+   `{"id", "kind": "submit", "channel", "account": <the candidate's portal login, if any>,
+   "target": <apply URL>, "answers": {question: answer}, "attachments": [CV, letter],
+   "reservation_token", "summary"}`. Use this one file, unchanged except for real
+   changes, for every check of this application.
 4. **Check before the first keystroke**: `python tools/policy.py check candidate --action <file>`
    (add `--dry-run` if your brief says dry-run).
    - `ASK` → **stop here**. Return "ready to fill and submit" with every answer, the
@@ -53,8 +61,10 @@ Skill: `application-form-filler`.
    name** is right (some boards truncate it), every answer is one the candidate could
    defend. Screenshot the review page to `candidate/evidence/`.
 7. `python tools/policy.py check candidate --action <file> --consume`. Only on `ALLOW`:
-   `python tools/tracker.py submitting candidate --company "<X>" --job_url "<URL>"`, then
-   click the final Submit **once**.
+   `python tools/tracker.py submitting candidate --company "<X>" --job_url "<URL>"
+   [--application_id "<ID>"] --token <reservation_token>`. Only if it says `submitting`,
+   click the final Submit **once**. It succeeds once per reservation. A refusal or
+   `UNRESOLVED` means **never click**: reconcile (below).
 8. Verify (below), then record it with `tracker.py add`. `add` is idempotent, so a
    retried add after a crash never makes a second row.
 
