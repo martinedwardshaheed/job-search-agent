@@ -171,33 +171,160 @@ def test_failed_runs_are_run_failures_and_not_counted():
     assert "stderr: boom" in codex_bench.run_failure(dict(good_run(), exit_code=42, stderr_tail="boom"))
 
 
-def test_cli_keeps_codex_failures_and_exits_nonzero(tmp_path):
-    """Non-metered: a stub codex that reports a version, then fails every exec."""
-    stub = tmp_path / "codex_stub.py"
-    stub.write_text("import sys\n"
-                    "if sys.argv[1:] == ['--version']:\n    print('codex-stub 0.0.0'); sys.exit(0)\n"
-                    "sys.stderr.write('stub diagnostic: model not available\\n'); sys.exit(42)\n",
-                    encoding="utf-8")
+STUB = r"""
+import json, os, sys, urllib.request
+OPT = json.loads(os.environ.get("STUB_OPT", "{}"))
+a = sys.argv[1:]
+if a == ["--version"]:
+    print("codex-stub 0.0.0"); sys.exit(0)
+if a[:2] == ["login", "status"]:
+    print("Logged in" if OPT.get("logged_in", True) else "Not logged in"); sys.exit(0 if OPT.get("logged_in", True) else 1)
+if a[:1] == ["app-server"]:
+    tools = OPT.get("tools", ["browser_navigate", "browser_snapshot", "browser_find", "browser_click"])
+    for line in sys.stdin:
+        m = json.loads(line)
+        if "id" not in m:
+            continue
+        meth, prm = m["method"], m.get("params") or {}
+        if meth == "initialize":
+            res = {"userAgent": "stub"}
+        elif meth == "thread/start":
+            res = {"thread": {"id": "t-stub"}}
+        elif meth == "mcpServerStatus/list":
+            res = {"data": [{"name": "playwright", "runtimeStatus": "connected",
+                             "tools": {t: {"name": t} for t in tools}, "serverInfo": {"version": "stub"}}]}
+        elif meth == "mcpServer/tool/call":
+            t, args = prm["tool"], prm.get("arguments") or {}
+            if t == "browser_navigate":
+                urllib.request.urlopen(args["url"]).read()
+                text = "### Page\n- Page URL: " + args["url"]
+            elif t == "browser_snapshot":
+                text = "- heading \"PMO Analyst, Fabrikam (mock)\"\n- link \"Apply now\""
+            else:
+                text = "### Result\nFound 1 match for \"Apply now\""
+            res = {"content": [{"type": "text", "text": text}]}
+        else:
+            res = {}
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": res}), flush=True)
+    sys.exit(0)
+if a[:1] == ["exec"]:
+    with open(os.environ["STUB_EXEC_LOG"], "a") as f:
+        f.write(json.dumps(a) + "\n")
+    sys.stderr.write("stub diagnostic: model not available\n"); sys.exit(42)
+sys.exit(9)
+"""
+
+
+@pytest.fixture
+def stub(tmp_path, monkeypatch):
+    """A fake codex: answers the app-server preflight, fails every exec with 42. No model, no Node."""
+    script = tmp_path / "codex_stub.py"
+    script.write_text(STUB, encoding="utf-8")
     if os.name == "nt":
         exe = tmp_path / "codex.cmd"
-        exe.write_text(f'@"{sys.executable}" "{stub}" %*\r\n', encoding="utf-8")
+        exe.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
     else:
         exe = tmp_path / "codex"
-        exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stub}" "$@"\n', encoding="utf-8")
+        exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
         exe.chmod(0o755)
-    out = tmp_path / "out"
-    r = subprocess.run([sys.executable, str(REPO / "tools" / "bench" / "codex_bench.py"),
-                        "--base", "HEAD", "--head", "HEAD", "-m", "stub", "--repeat", "1",
-                        "--codex", str(exe), "--out", str(out)],
-                       capture_output=True, text=True, timeout=300)
+    pkg = tmp_path / "pw" / "node_modules" / "@playwright" / "mcp"
+    pkg.mkdir(parents=True)
+    (pkg / "cli.js").write_text("// stub\n", encoding="utf-8")
+    pin = codex_bench.codex_preflight.pinned_version()
+    (pkg / "package.json").write_text(json.dumps({"name": "@playwright/mcp", "version": pin}), encoding="utf-8")
+    exec_log = tmp_path / "exec-calls.jsonl"
+    monkeypatch.setenv("STUB_EXEC_LOG", str(exec_log))
+    monkeypatch.delenv("CODEX_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    def run(*extra, opt=None, entry=pkg / "cli.js"):
+        env = dict(os.environ, STUB_OPT=json.dumps(opt or {}))
+        out = tmp_path / "out"
+        r = subprocess.run([sys.executable, str(REPO / "tools" / "bench" / "codex_bench.py"),
+                            "--base", "HEAD", "--head", "HEAD", "-m", "stub", "--repeat", "1",
+                            "--codex", str(exe), "--playwright-entry", str(entry), "--out", str(out), *extra],
+                           capture_output=True, text=True, timeout=300, env=env)
+        calls = [json.loads(x) for x in exec_log.read_text().splitlines()] if exec_log.exists() else []
+        return r, out, calls
+    run.entry = pkg / "cli.js"
+    return run
+
+
+def test_cli_keeps_codex_failures_and_exits_nonzero(stub):
+    """Non-metered: the preflight passes, then every exec fails with 42."""
+    r, out, calls = stub()
     assert r.returncode == 1, r.stdout + r.stderr
     assert "RUN FAILED: base run 1: codex exited 42" in r.stderr
     assert "stub diagnostic: model not available" in r.stderr
     md = (out / "results.md").read_text(encoding="utf-8")
     assert md.count("**RUN FAILED**") == 2 and "| cold | base | 0 of 1 | not counted |" in md
+    assert "Not calculated" in md and "unverified" in md
     saved = json.loads((out / "results.json").read_text(encoding="utf-8"))
     assert saved["runs"]["head"][0]["exit_code"] == 42
     assert (out / "base-0.stderr.txt").read_text(encoding="utf-8").startswith("stub diagnostic")
+    # both refs ran with the same Playwright overrides, the sandbox that lets policy.py write, no --trust
+    assert len(calls) == 2
+    for c in calls:
+        assert "--ignore-user-config" in c and "--trust" not in c
+        assert c[c.index("-s") + 1] == "workspace-write"
+        assert any(x.startswith("mcp_servers.playwright.args=") and str(stub.entry) in x.replace("\\\\", "\\")
+                   for x in c)
+    strip = lambda c: [x for x in c if not x.startswith(("http", "You are running"))]  # noqa: E731
+    assert [x for x in strip(calls[0]) if "wt-" not in x] == [x for x in strip(calls[1]) if "wt-" not in x]
+    pre = (out / "preflight.txt").read_text(encoding="utf-8")
+    assert "browser_navigate, browser_snapshot, browser_find present" in pre and "mock site logged the visit" in pre
+
+
+def test_preflight_failure_stops_before_any_model_turn(stub):
+    r, out, calls = stub(opt={"tools": ["browser_navigate", "browser_snapshot"]})
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "PREFLIGHT FAILED (no model turn was started)" in r.stderr and "browser_find" in r.stderr
+    assert calls == [] and not (out / "results.md").exists()
+
+
+def test_preflight_requires_login_before_metered_runs(stub):
+    r, out, calls = stub(opt={"logged_in": False})
+    assert r.returncode == 3 and "not logged in" in r.stderr and "CODEX_API_KEY" in r.stderr
+    assert calls == []
+
+
+def test_preflight_only_runs_no_model_turn(stub):
+    r, out, calls = stub("--preflight-only", opt={"logged_in": False})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "mock site logged the visit" in r.stdout and "not logged in" in r.stdout
+    assert calls == []
+
+
+def test_preflight_refuses_an_unpinned_entry_point(stub, tmp_path):
+    (stub.entry.parent / "package.json").write_text(json.dumps({"version": "0.0.1"}), encoding="utf-8")
+    r, out, calls = stub()
+    assert r.returncode == 3 and "pins" in r.stderr and calls == []
+
+
+def test_trust_is_refused_with_ignore_user_config(stub):
+    r, out, calls = stub("--codex-arg=--trust")
+    assert r.returncode == 2 and "--trust can't be combined" in r.stderr and calls == []
+
+
+def test_playwright_overrides_are_valid_toml():
+    tomllib = pytest.importorskip("tomllib")
+    cfg = codex_bench.codex_preflight.overrides(r"C:\pw\node_modules\@playwright\mcp\cli.js", ("--headless",))
+    values = [cfg[i + 1] for i in range(0, len(cfg), 2)]
+    doc = tomllib.loads("\n".join(v.split("=", 1)[0].replace("mcp_servers.playwright.", "") + " = "
+                                  + v.split("=", 1)[1] for v in values))
+    assert doc == {"command": "node", "args": [r"C:\pw\node_modules\@playwright\mcp\cli.js", "--headless"],
+                   "startup_timeout_sec": 120}
+
+
+def test_savings_only_when_every_run_passes():
+    ok = dict(good_run(), status="OK")
+    res = {"runs": {"base": [ok], "head": [dict(ok, usage={"input_tokens": 80, "cached_input_tokens": 40,
+                                                            "output_tokens": 10})]}}
+    lines = codex_bench.savings(res)
+    assert "input: base 100, head 80 (+20.0% saved" in lines[0]
+    assert lines[1].startswith("- cached input: base 50, head 40") and "output: base 10, head 10" in lines[2]
+    res["runs"]["head"][0]["status"] = "WORKFLOW WRONG"
+    assert "Not calculated" in codex_bench.savings(res)[0]
 
 
 def test_cli_stops_when_codex_cannot_report_its_version(tmp_path):
