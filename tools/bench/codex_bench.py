@@ -11,8 +11,25 @@ For each git ref it makes a fresh worktree, sets up the fictional sample candida
 mock site, and runs the same task with the same Codex version, model, reasoning
 effort, Playwright pin, prompt and tool configuration:
 
-  codex exec --json --ephemeral --ignore-user-config -m MODEL -c model_reasoning_effort=EFFORT \\
+  codex exec --json --ephemeral --ignore-user-config -s workspace-write -m MODEL \\
+      -c model_reasoning_effort=EFFORT -c approval_policy="never" -c mcp_servers.playwright.command="node" \\
+      -c mcp_servers.playwright.args=["<pinned cli.js>", "--headless", "--isolated", ...] \\
       -C <worktree> [--codex-arg ...] "<TASK>"
+
+--ignore-user-config keeps the user's own config out of the result, which makes the
+worktree an untrusted project: Codex skips its .codex/config.toml, and refuses
+--trust together with --ignore-user-config. So the Playwright server is given with -c,
+identical for base and head: Node runs the locally installed, pinned
+@playwright/mcp cli.js directly (--playwright-entry), not npx.
+codex exec rejects every approval request it gets (nobody can answer), so a browser
+call that asked for one would fail: approval_policy="never" for both refs. The mock
+submission is still gated by policy.py, and the benchmark checks those verdicts.
+
+Before any model turn, a NON-METERED preflight (tools/bench/codex_preflight.py) checks,
+through `codex app-server` with the same -c overrides, that Playwright exposes
+browser_navigate, browser_snapshot and browser_find and can open and read the mock
+site on 127.0.0.1, and that Codex is logged in. If it fails, nothing is metered: the
+command stops with what to fix (exit 3). --preflight-only runs just that.
 
 It reads the usage from the JSON events (turn.completed.usage: input, cached input,
 output; cached input is part of input and is reported beside it, never added to it),
@@ -32,7 +49,8 @@ mock site's log). Free-text answers are listed for a person to review.
 A run that fails to start, exits non-zero, times out, has a failed turn or reports no
 input/output usage is a RUN FAILURE. A run that finishes but breaks the fixture is
 WORKFLOW WRONG. Neither is counted in the token figures. The report is always saved;
-the exit code is then 1 if any run was not OK, 2 if Codex can't even report its version.
+the exit code is then 1 if any run was not OK, 2 for a setup error (no codex, --trust),
+3 if the preflight failed (nothing was metered).
 
 Run 1 of each ref is reported as COLD (npx download, browser start, empty prompt
 cache) and kept apart from the WARM runs, which are summarised as median and range.
@@ -51,6 +69,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import codex_preflight  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -316,21 +337,25 @@ def wait_for(port, seconds=10):
     return False
 
 
-def run_once(codex, wt, model, effort, extra, out, timeout=3600):
+def exec_command(codex, wt, model, effort, cfg, extra, url, sandbox="workspace-write"):
+    return [codex, "exec", "--json", "--ephemeral", "--ignore-user-config", "-s", sandbox, "-m", model,
+            "-c", f"model_reasoning_effort={effort}", "-c", 'approval_policy="never"', *cfg, "-C", str(wt), *extra,
+            TASK.format(url=url)]
+
+
+def run_once(codex, wt, model, effort, extra, out, timeout=3600, cfg=(), sandbox="workspace-write"):
     port = free_port()
     mock_log = out.with_suffix(".mock.jsonl")
     err_path = out.with_suffix(".stderr.txt")
     srv = subprocess.Popen([sys.executable, str(HERE / "mock_ats.py"), "--port", str(port), "--log", str(mock_log)])
-    cmd = [codex, "exec", "--json", "--ephemeral", "--ignore-user-config", "-m", model,
-           "-c", f"model_reasoning_effort={effort}", "-C", str(wt), *extra,
-           TASK.format(url=f"http://127.0.0.1:{port}")]
+    cmd = exec_command(codex, wt, model, effort, cfg, extra, f"http://127.0.0.1:{port}", sandbox)
     timed, meta, t0 = [], {"exit_code": None, "timed_out": False}, time.time()
     try:
         if not wait_for(port):
             return empty_run(setup_error="the mock site did not start")
         with open(out, "w", encoding="utf-8") as f, open(err_path, "w", encoding="utf-8") as ef:
             try:
-                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=ef, text=True,
+                proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=ef, text=True,
                                         encoding="utf-8", errors="replace")
             except OSError as e:
                 return empty_run(setup_error=f"could not start {codex}: {e}")
@@ -382,6 +407,24 @@ def judge(results, exp):
     return ref
 
 
+def savings(results):
+    """Head vs base, only when every run of both refs passed."""
+    runs = results["runs"]["base"] + results["runs"]["head"]
+    if not results["runs"]["base"] or not results["runs"]["head"] or any(r["status"] != "OK" for r in runs):
+        return ["Not calculated: every base and head run must pass first. Codex savings are unverified."]
+    out = []
+    for k, name in (("input_tokens", "input"), ("cached_input_tokens", "cached input"), ("output_tokens", "output")):
+        b = [r["usage"][k] for r in results["runs"]["base"] if r["usage"][k] is not None]
+        h = [r["usage"][k] for r in results["runs"]["head"] if r["usage"][k] is not None]
+        if not b or not h:
+            out.append(f"- {name}: unavailable")
+            continue
+        mb, mh = statistics.median(b), statistics.median(h)
+        pct = f"{(mb - mh) / mb * 100:+.1f}% saved" if mb else "base is 0"
+        out.append(f"- {name}: base {mb:.0f}, head {mh:.0f} ({pct}, medians of {len(b)} and {len(h)} run(s))")
+    return out
+
+
 def report(results, a):
     lines = [f"# Codex token benchmark ({results['codex']}, model {a.model}, effort {a.effort})", "",
              f"base `{a.base}` vs head `{a.head}`, {a.repeat} run(s) each; run 1 is cold. "
@@ -404,6 +447,7 @@ def report(results, a):
                          f"({summary(u('cached_input_tokens'))}) | {summary(u('output_tokens'))} | "
                          f"{summary(br('browser_snapshot', 'calls'))} / {summary(br('browser_snapshot', 'chars'))} | "
                          f"{summary(br('browser_find', 'calls'))} / {summary(br('browser_find', 'chars'))} |")
+    lines += ["", "## Savings", ""] + savings(results)
     lines += ["", "## Every run"]
     ref = results.get("reference")
     for label in ("base", "head"):
@@ -418,6 +462,31 @@ def report(results, a):
     return lines
 
 
+def preflight(a, out, pw_args):
+    """Non-metered checks before any model turn, in a worktree of the head ref."""
+    wt = out / "wt-preflight"
+    lines, problems = [], []
+    try:
+        prepare_worktree(a.head, wt)
+        problems, lines = codex_preflight.check(a.codex, a.playwright_entry, pw_args, a.node, wt, out / "preflight")
+    except (subprocess.CalledProcessError, OSError) as e:
+        problems = [f"worktree for {a.head}: {' '.join(str(getattr(e, 'stderr', '') or e).split())[-400:]}"]
+    finally:
+        subprocess.run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(wt)], capture_output=True)
+    auth = codex_preflight.auth_problem(a.codex)
+    if auth and not a.preflight_only:
+        problems.append(auth)
+    text = [f"ok: {x}" for x in lines]
+    text.append(f"auth: {auth}" if auth else "ok: auth: logged in or API key set (quota shows only once a model turn runs)")
+    lines.append("auth: " + (auth or "ok"))
+    text += [f"PREFLIGHT FAILED: {p}" for p in problems]
+    (out / "preflight.txt").write_text("\n".join(text) + "\n", encoding="utf-8")
+    print("\n".join(f"preflight {x}" for x in text if not x.startswith("PREFLIGHT FAILED")))
+    for p in problems:
+        print(f"PREFLIGHT FAILED (no model turn was started): {p}", file=sys.stderr)
+    return not problems, lines
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", required=True, help="git ref before the change, e.g. main")
@@ -428,8 +497,19 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=3600, help="seconds per run before it counts as failed")
     ap.add_argument("--codex", default="codex", help="the codex executable")
     ap.add_argument("--codex-arg", action="append", default=[], help="extra argument for codex exec (both refs)")
+    ap.add_argument("--sandbox", default="workspace-write", help="codex exec -s (policy.py writes state)")
+    ap.add_argument("--node", default="node", help="the node executable that runs the Playwright entry point")
+    ap.add_argument("--playwright-entry", default=codex_preflight.default_entry(),
+                    help="the locally installed, pinned @playwright/mcp cli.js")
+    ap.add_argument("--playwright-arg", action="append", default=None,
+                    help="argument for the Playwright server (default: --headless --isolated); same for both refs")
+    ap.add_argument("--preflight-only", action="store_true", help="run the non-metered preflight and stop")
     ap.add_argument("--out", default=str(REPO / ".bench" / time.strftime("codex-%Y%m%d-%H%M%S")))
     a = ap.parse_args(argv)
+    if any(x == "--trust" or x.startswith("--trust=") for x in a.codex_arg):
+        print("SETUP FAILED: --trust can't be combined with --ignore-user-config (Codex refuses it). "
+              "The Playwright server is given with -c overrides instead; drop --codex-arg=--trust.", file=sys.stderr)
+        return 2
     try:
         v = subprocess.run([a.codex, "--version"], capture_output=True, text=True)
     except OSError as e:
@@ -440,9 +520,16 @@ def main(argv=None):
         return 2
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    pw_args = tuple(a.playwright_arg) if a.playwright_arg else codex_preflight.DEFAULT_PW_ARGS
+    cfg = codex_preflight.overrides(a.playwright_entry or "", pw_args, a.node)
+    ok, pre_log = preflight(a, out, pw_args)
+    if not ok:
+        return 3
+    if a.preflight_only:
+        return 0
     exp = expected()
     results = {"codex": v.stdout.strip(), "model": a.model, "effort": a.effort, "task": TASK,
-               "expected": exp, "runs": {}}
+               "sandbox": a.sandbox, "codex_config": cfg, "preflight": pre_log, "expected": exp, "runs": {}}
     for label, ref in (("base", a.base), ("head", a.head)):
         runs = []
         for i in range(a.repeat):
@@ -450,7 +537,7 @@ def main(argv=None):
             try:
                 prepare_worktree(ref, wt)
                 runs.append(run_once(a.codex, wt, a.model, a.effort, a.codex_arg, out / f"{label}-{i}.jsonl",
-                                     timeout=a.timeout))
+                                     timeout=a.timeout, cfg=cfg, sandbox=a.sandbox))
             except (subprocess.CalledProcessError, OSError) as e:
                 msg = " ".join(str(getattr(e, "stderr", "") or e).split())[-600:]
                 runs.append(empty_run(setup_error=f"worktree for {ref}: {msg}"))
