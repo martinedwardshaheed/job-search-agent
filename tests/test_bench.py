@@ -267,6 +267,7 @@ def test_cli_keeps_codex_failures_and_exits_nonzero(stub):
     for c in calls:
         assert "--ignore-user-config" in c and "--trust" not in c
         assert c[c.index("-s") + 1] == "workspace-write"
+        assert 'approval_policy="never"' in c         # exec rejects approval requests nobody can answer
         assert any(x.startswith("mcp_servers.playwright.args=") and str(stub.entry) in x.replace("\\\\", "\\")
                    for x in c)
     strip = lambda c: [x for x in c if not x.startswith(("http", "You are running"))]  # noqa: E731

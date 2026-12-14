@@ -54,9 +54,34 @@ for errors after every Next or upload.
 the tests or CI.
 
 ```bash
-python tools/bench/codex_bench.py --base main --head HEAD \
-    -m <model> --effort medium --repeat 3 [--codex-arg ...]
+# once: the pinned Playwright server, installed where Node can run it directly
+npm install --prefix ~/pw-mcp @playwright/mcp@0.0.87
+
+# free: checks the browser through Codex, no model turn
+python tools/bench/codex_bench.py --base main --head HEAD -m <model> --preflight-only \
+    --playwright-entry ~/pw-mcp/node_modules/@playwright/mcp/cli.js
+
+# metered
+python tools/bench/codex_bench.py --base main --head HEAD -m <model> --effort medium --repeat 3 \
+    --playwright-entry ~/pw-mcp/node_modules/@playwright/mcp/cli.js [--playwright-arg=...] [--codex-arg ...]
 ```
+
+**Preflight (not metered).** Before any model turn, `tools/bench/codex_preflight.py`
+starts `codex app-server` with exactly the `-c` overrides the runs use, starts a
+thread (no model turn) and checks:
+
+- the entry point is the version `.codex/config.toml` pins;
+- `mcpServerStatus/list` shows the playwright server connected, with
+  `browser_navigate`, `browser_snapshot` and `browser_find`;
+- through Codex (`mcpServer/tool/call`), the browser opens the mock site on
+  127.0.0.1, a snapshot shows the posting, `browser_find` finds the Apply link, and
+  the mock site's log shows the visit;
+- Codex is logged in, or `CODEX_API_KEY` is set. Quota can't be seen without a
+  model turn.
+
+If any check fails, the command says what to do (for example
+`--playwright-arg=--no-sandbox` when Chromium can't use its sandbox as root) and exits
+3. Nothing is metered.
 
 For each ref it makes a fresh git worktree with the fictional sample candidate
 (guardrails that let the mock submission through without asking), starts a fresh
@@ -64,9 +89,25 @@ mock site, and runs the same prompt with the same Codex version, model, reasonin
 effort, Playwright pin and tool configuration:
 
 ```bash
-codex exec --json --ephemeral --ignore-user-config -m MODEL \
-    -c model_reasoning_effort=EFFORT -C <worktree> "<task>"
+codex exec --json --ephemeral --ignore-user-config -s workspace-write -m MODEL \
+    -c model_reasoning_effort=EFFORT -c approval_policy="never" \
+    -c mcp_servers.playwright.command="node" \
+    -c mcp_servers.playwright.args=["<pinned cli.js>","--headless","--isolated"] \
+    -c mcp_servers.playwright.startup_timeout_sec=120 -C <worktree> "<task>"
 ```
+
+Why these flags:
+
+- `--ignore-user-config` keeps your own Codex config out of the result. It also
+  makes the worktree an untrusted project, so Codex doesn't load
+  `.codex/config.toml`, and Codex refuses `--trust` together with
+  `--ignore-user-config`. So the Playwright server is given with `-c`, identical for
+  base and head: Node runs the locally installed, pinned `cli.js` directly, not npx.
+- `-s workspace-write`, because `policy.py` and the tracker write state.
+- `approval_policy="never"`, because `codex exec` rejects every approval request
+  (nobody can answer one), which would fail browser calls. The mock submission is
+  still gated by `policy.py`, and the benchmark checks those verdicts.
+- stdin is closed, because `codex exec` otherwise waits to read it.
 
 It reports, per ref, with run 1 kept apart as **cold** (package download, browser
 start, empty prompt cache) and the rest as **warm** median and range:
@@ -114,8 +155,25 @@ raw JSON events and mock logs. The event parser is tested on captured synthetic
 events (`tests/test_bench.py`), so a format change shows up as "unavailable" or
 unknown events rather than wrong numbers.
 
-**Results: not yet measured.** The session that built this had no OpenAI access.
-Run the command above and add the `results.md` table here.
+**Results: not yet measured. Codex savings are unverified.**
+
+Last attempt, 2026-12-14: Codex CLI 0.177.4, `gpt-5.5`, effort medium, one run each
+on `main` (b180311) and the PR head (7582700), `@playwright/mcp@0.0.87` run directly by
+Node.
+
+- **Preflight passed.** Codex exposed all three browser tools (25 in total), opened
+  and read the mock site, and the mock site logged the visit.
+- **Both model turns failed before any work.**
+  - The OpenAI API answered `Quota exceeded. Check your plan and billing details.`
+    Checked directly, the account has no credits: HTTP 429, `insufficient_quota`,
+    `credit_balance_exhausted`.
+  - Before that, the WebSocket transport was cut with "Attack attempt detected" in
+    that network, and Codex fell back to HTTPS.
+  - No usage was reported, the mock site saw nothing, and nothing was submitted.
+    The benchmark marked both runs RUN FAILED and calculated no savings.
+
+To finish: add credits to the account, then run the metered command with
+`--repeat 1` (or more) and add the `results.md` table here.
 
 ## For later token changes
 
