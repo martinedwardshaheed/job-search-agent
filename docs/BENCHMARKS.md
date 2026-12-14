@@ -89,8 +89,11 @@ Every run gets one status, and only **OK** runs count towards the token figures:
   - it didn't trigger the upload error, submit exactly once, or reach the
     confirmation;
   - a structured answer doesn't match the sample candidate's verified profile: name,
-    email, phone, the notice period (`immediate`, so "90 days" fails) or sponsorship
-    (`sponsorship_required: false`, so "Yes" fails);
+    email, phone, the notice period or sponsorship. The task asks for the bare value
+    on these fixed-value questions (any explanation goes in the free-text question),
+    and the check is exact: notice must be "Immediate" (or "Immediately") and
+    sponsorship "No", so "90 days", "I am not available immediately." and "No,
+    actually I require sponsorship." all fail;
   - an upload, intermediate or final, wasn't the benchmark CV, or the CV wasn't
     attached again after the error;
   - the policy check didn't say ALLOW before the first upload, again before each

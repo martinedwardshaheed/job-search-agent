@@ -102,7 +102,7 @@ def good_run():
                      "submitted_times": [30.0], "file": CV, "confirmation_seen": True,
                      "answers": {"full_name": "Alex Sample Rivera", "email": "alex.sample@example.com",
                                  "phone": "+971500000000", "q_notice": "Immediate",
-                                 "q_visa": "No, family visa", "q_why": "PMO reporting."}},
+                                 "q_visa": "No", "q_why": "PMO reporting."}},
     }
 
 
@@ -116,7 +116,9 @@ def test_the_expected_answers_come_from_the_verified_profile():
 @pytest.mark.parametrize("field,value,needle", [
     ("q_notice", "90 days", "q_notice"),
     ("q_notice", "Immediate, or 30 days", "q_notice"),
+    ("q_notice", "I am not available immediately.", "q_notice"),
     ("q_visa", "Yes", "q_visa"),
+    ("q_visa", "No, actually I require sponsorship.", "q_visa"),
     ("q_visa", "", "q_visa"),
     ("full_name", "Alex Rivera", "full_name"),
 ])
@@ -128,6 +130,17 @@ def test_a_finished_run_with_a_wrong_structured_answer_is_caught(field, value, n
     assert codex_bench.same_outcome(base["observed"], head["observed"])["structured answers"] is False
     # and it is not dismissed as a mere wording difference
     assert field not in codex_bench.wording_differences(base["observed"], head["observed"])
+
+
+@pytest.mark.parametrize("notice,visa", [("Immediate", "No"), ("immediately.", "no"), ("IMMEDIATE", "No.")])
+def test_the_exact_verified_values_pass(notice, visa):
+    run = good_run()
+    run["observed"]["answers"].update(q_notice=notice, q_visa=visa)
+    assert codex_bench.answer_problems(run["observed"]["answers"], EXP) == []
+
+
+def test_the_task_asks_for_bare_values_on_fixed_questions():
+    assert '"Immediate"' in codex_bench.TASK and '"Yes" or "No"' in codex_bench.TASK
 
 
 def test_a_swapped_intermediate_upload_is_caught():
