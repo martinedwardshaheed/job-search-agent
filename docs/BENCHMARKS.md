@@ -160,20 +160,26 @@ raw JSON events and mock logs. The event parser is tested on captured synthetic
 events (`tests/test_bench.py`), so a format change shows up as "unavailable" or
 unknown events rather than wrong numbers.
 
-**Measured comparison:** Codex CLI `0.172.0-alpha.2`, `gpt-6.2-sol`, medium
-reasoning, one run each on `b180311` and `bf8d8ac` on Debian 13.7. The runs used
-the same loopback-only Playwright allowlist now included in the benchmark.
+**Measured comparisons:** Codex CLI `0.172.0-alpha.2`, `gpt-6.2-sol`, medium
+reasoning on Debian 13.7. Each comparison ran `b180311` and its head once with the
+same loopback-only Playwright allowlist. The first comparison supplied the
+allowlist through a local launcher. The second used the documented command.
 
-| Tokens | Base `b180311` | Head `bf8d8ac` | Reduction |
-|---|---:|---:|---:|
-| Input | 1,537,698 | 1,170,739 | 23.9% |
-| Cached input (included in input) | 1,493,406 | 1,132,335 | 24.2% |
-| Output | 4,169 | 3,370 | 19.2% |
+| Comparison | Ref | Input | Cached input (included in input) | Output |
+|---|---|---:|---:|---:|
+| Local launcher | Base `b180311` | 1,537,698 | 1,493,406 | 4,169 |
+| Local launcher | Head `bf8d8ac` | 1,170,739 | 1,132,335 | 3,370 |
+| Documented command | Base `b180311` | 1,312,449 | 1,266,798 | 3,705 |
+| Documented command | Head `f6273ab` | 1,390,080 | 1,347,444 | 3,753 |
 
-Both runs caught the upload error, uploaded the same benchmark CV twice, gave
-the verified structured answers, passed the policy checks, submitted once, and
-reached confirmation. The free-text answer differed in wording. This is one
-observed pair. Cache behavior and token use can vary across runs.
+All four runs caught the upload error, uploaded the benchmark CV twice, gave the
+verified structured answers, passed the policy checks, submitted once, and
+reached confirmation. The free-text answers differed in wording.
+
+Head input was 23.9% lower with the local launcher and 5.9% higher with the
+documented command. In the second comparison the base made three snapshot
+calls and the head made nine. These pairs verify the benchmark workflow.
+They do not establish a consistent Codex token saving.
 
 ## For later token changes
 
