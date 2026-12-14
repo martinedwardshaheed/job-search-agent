@@ -9,7 +9,13 @@ Two modes (chosen in candidate/cv/settings.yaml, or with --mode):
 
 Every experience bullet must come from profile.yaml. A variant may re-word a
 bullet, but any number in the re-worded text must already exist in the profile.
-The builder refuses anything else, so a tailored CV cannot carry an invented fact.
+Free text (headline, summary, re-worded bullets, own-layout lines) is also
+checked for claims a number check can't see: a never_claim title, "certified"
+next to anything that isn't a credential on file, and work-authorisation wording
+that isn't the profile's own. The availability line is generated from the
+verified fields; any other text must be approved word for word (approved_lines).
+The builder refuses anything else. Free text can still say things no rule can
+check, so the candidate reviews the title line and summary at the documents gate.
 
 Usage:
   python tools/build_cv.py <candidate_dir> <variant.yaml> [--mode template|own]
@@ -90,6 +96,7 @@ def resolve_experience(profile, variant):
                     raise FactError(
                         f"Re-worded bullet uses numbers that are not in that role's bullets "
                         f"{sorted(new_numbers)}: {b['text']!r}")
+                check_claims(profile, b["text"], f"Re-worded bullet for {role['employer']}")
                 bullets.append(b["text"])
             elif isinstance(b, str):
                 if b not in src:
@@ -107,7 +114,16 @@ PRIMARY_SEPARATORS = re.compile(r"\s*(?:\||•|·|—|–|,)\s*")
 # Inside a part that isn't itself a known phrase, these join several items
 # ("RAID & Governance Reporting", "Arabic/English", "X and Y"): each item is checked.
 SECONDARY_SEPARATORS = re.compile(r"\s*(?:/|&|\+)\s*|\s+and\s+", re.IGNORECASE)
-CERT_SUFFIX = re.compile(r"\s+(?:certified|certification|certificate|holder)$")
+CERT_SUFFIX = re.compile(r"[\s-]+(?:certified|certification|certificate|holder)$")
+CERT_WORD = re.compile(r"\bcertifi(?:ed|cation|cations|cate|cates)\b")
+FILLER = {"in", "as", "a", "an", "the", "of", "for"}
+# Work-authorisation claims. These can't be checked word by word, so free text
+# may only carry one when it is the profile's own wording (work_authorization
+# notes) or a line the candidate approved word for word (approved_lines).
+AUTH_CLAIM = re.compile(
+    r"right to work|authori[sz]ed to work|authori[sz]ation to work|eligib(?:le|ility) to work|"
+    r"work permit|citizen(?:ship)?\b|green card|permanent resident|unrestricted|worldwide|"
+    r"work anywhere|any country|no visa (?:needed|required)|visa[- ]free", re.IGNORECASE)
 
 
 def allowed_titles(profile):
@@ -116,11 +132,10 @@ def allowed_titles(profile):
     return [t for t in titles if t]
 
 
-def headline_vocabulary(profile):
-    """Every phrase a headline part may be: titles the candidate may use,
-    certification names and short names ("PMP"), skills, languages, and the
-    candidate-approved headline_extras."""
-    words = set(norm(t) for t in allowed_titles(profile))
+def credential_vocabulary(profile):
+    """Names a certification claim may refer to: certification names, the part in
+    brackets ("PMP"), the name without brackets, and short names."""
+    words = set()
     for c in profile.get("certifications") or []:
         name = c.get("name") or ""
         if name:
@@ -129,6 +144,16 @@ def headline_vocabulary(profile):
             words.add(norm(re.sub(r"\s*\([^)]*\)", "", name)))
         if c.get("short_name"):
             words.add(norm(c["short_name"]))
+    words.discard("")
+    return words
+
+
+def headline_vocabulary(profile):
+    """Every phrase a headline part may be: titles the candidate may use,
+    certification names and short names ("PMP"), skills, languages, and the
+    candidate-approved headline_extras."""
+    words = set(norm(t) for t in allowed_titles(profile))
+    words |= credential_vocabulary(profile)
     for items in (profile.get("skills") or {}).values():
         words.update(norm(s) for s in items or [])
     words.update(norm(l.get("language")) for l in profile.get("languages") or [] if l.get("language"))
@@ -137,9 +162,97 @@ def headline_vocabulary(profile):
     return words
 
 
-def _known(part, vocab):
+def _known(part, vocab, creds):
     p = norm(part.replace("®", "").replace("™", ""))
-    return p in vocab or CERT_SUFFIX.sub("", p) in vocab
+    if CERT_SUFFIX.search(p):               # "X Certified" only for a real credential X
+        return CERT_SUFFIX.sub("", p) in creds
+    return p in vocab
+
+
+def _words(text):
+    t = norm(re.sub(r"[()®™]", " ", text))
+    return re.findall(r"[\w+#&/]+(?:\.[\w+#&/]+)*", t.replace("-", " "))
+
+
+def check_claims(profile, text, where):
+    """Claims in free text (headline, summary, re-worded bullets, own-layout lines)
+    that a number check can't catch:
+    - a never_claim title anywhere;
+    - "certified" / "certification" next to anything that isn't a credential in profile.yaml;
+    - a work-authorisation claim that isn't the profile's own wording or an approved line."""
+    if not text:
+        return
+    low = norm(text)
+    for bad in profile.get("never_claim_titles") or []:
+        if bad and re.search(rf"(?<!\w){re.escape(norm(bad))}(?!\w)", low):
+            raise FactError(f"{where} claims a title the candidate never held: {bad!r}")
+
+    creds = credential_vocabulary(profile)
+    words = _words(text)
+    for i, w in enumerate(words):
+        if not CERT_WORD.fullmatch(w):
+            continue
+        before = words[max(0, i - 8):i]
+        after = [x for x in words[i + 1:i + 10]]
+        while after and after[0] in FILLER:
+            after = after[1:]
+        ok = any(" ".join(before[j:]) in creds for j in range(len(before))) or \
+            any(" ".join(after[:j]) in creds for j in range(1, len(after) + 1))
+        if not ok:
+            context = " ".join(before[-3:] + [w] + after[:3])
+            raise FactError(f"{where} claims a certification that is not in profile.yaml: {context!r}. "
+                            f"Certifications on file: {sorted(creds) or 'none'}")
+
+    if AUTH_CLAIM.search(text):
+        own = {norm(w.get("note")) for w in profile.get("work_authorization") or [] if w.get("note")}
+        own |= {norm(x) for x in profile.get("approved_lines") or []}
+        sentences = [norm(s) for s in re.split(r"(?<=[.;!?])\s+|\s+[|•]\s+", text) if s.strip()]
+        for sent in sentences:
+            if AUTH_CLAIM.search(sent) and sent.rstrip(".;!? ") not in {o.rstrip(".;!? ") for o in own}:
+                raise FactError(
+                    f"{where} makes a work-authorisation claim that is not the profile's wording: {sent!r}. "
+                    "Use the work_authorization note as written, or have the candidate approve the exact "
+                    "sentence in profile.yaml approved_lines.")
+
+
+def default_availability_line(profile, variant):
+    """The second header line, generated from verified fields."""
+    private = profile.get("private", {}) or {}
+    ident = profile.get("identity", {}) or {}
+    include_private = set(variant.get("include_private") or [])
+    bits = [wa["note"] for wa in profile.get("work_authorization") or [] if wa.get("note")]
+    av = profile.get("availability", {}) or {}
+    if av.get("notice_period"):
+        bits.append(f"Notice: {av['notice_period']}")
+    if "date_of_birth" in include_private and private.get("date_of_birth"):
+        bits.append(f"DOB: {private['date_of_birth']}")
+    if "nationality" in include_private and ident.get("nationality"):
+        bits.append(f"Nationality: {ident['nationality']}")
+    return "  •  ".join(bits)
+
+
+def check_availability_line(profile, variant):
+    """availability_line may only be left out (null = generated, "" = no line) or
+    be text the candidate approved word for word in profile.yaml approved_lines.
+    Editing approved text afterwards no longer matches, so it needs approval again."""
+    line = variant.get("availability_line")
+    if line is None or not str(line).strip():
+        return
+    if norm(line) == norm(default_availability_line(profile, variant)):
+        return
+    if norm(line) in {norm(x) for x in profile.get("approved_lines") or []}:
+        return
+    raise FactError(f"availability_line {line!r} is not generated from work_authorization/availability and "
+                    "is not in profile.yaml approved_lines. Leave it out (it is generated from the verified "
+                    "fields) or have the candidate approve this exact text.")
+
+
+def check_free_text(profile, variant):
+    check_claims(profile, variant.get("title") or "", "Title line")
+    check_claims(profile, variant.get("summary") or "", "Summary")
+    for key, text in (variant.get("own_lines") or {}).items():
+        check_claims(profile, text or "", f"own_lines.{key}")
+    check_availability_line(profile, variant)
 
 
 def check_title(profile, variant):
@@ -163,11 +276,12 @@ def check_title(profile, variant):
         raise FactError(f"Title line starts with {parts[0]!r}, which is not in lead_titles or a title held "
                         f"in experience. Allowed: {allowed}")
     vocab = headline_vocabulary(profile)
+    creds = credential_vocabulary(profile)
     for part in parts[1:]:
-        if _known(part, vocab):
+        if _known(part, vocab, creds):
             continue
         for item in (i for i in SECONDARY_SEPARATORS.split(part) if i.strip()):
-            if not _known(item, vocab):
+            if not _known(item, vocab, creds):
                 raise FactError(
                     f"Title line part {item.strip()!r} is not a verified fact. A headline part must be a "
                     "lead title, a title held, a certification, a skill or language from profile.yaml, "
@@ -209,6 +323,15 @@ def check_own_lines(profile, variant):
             if bad and bad.lower() in text.lower():
                 raise FactError(f"own_lines.{key} claims a title the candidate never held: {bad!r}")
 
+
+
+def validate(profile, variant):
+    """Every check a variant must pass before a CV is built (and again in verify_cv.py)."""
+    check_title(profile, variant)
+    check_summary_numbers(profile, variant)
+    check_own_lines(profile, variant)
+    check_free_text(profile, variant)
+    resolve_experience(profile, variant)  # validate even in own mode
 
 
 # ---------------------------------------------------------------- template mode
@@ -278,19 +401,7 @@ def build_template(profile, variant, out_path):
 
     line2 = variant.get("availability_line")
     if line2 is None:
-        bits = []
-        for wa in profile.get("work_authorization") or []:
-            if wa.get("note"):
-                bits.append(wa["note"])
-        av = profile.get("availability", {}) or {}
-        if av.get("notice_period"):
-            bits.append(f"Notice: {av['notice_period']}")
-        extra = []
-        if "date_of_birth" in include_private and private.get("date_of_birth"):
-            extra.append(f"DOB: {private['date_of_birth']}")
-        if "nationality" in include_private and ident.get("nationality"):
-            extra.append(f"Nationality: {ident['nationality']}")
-        line2 = "  •  ".join(bits + extra)
+        line2 = default_availability_line(profile, variant)
     if line2:
         p = para(d, line2, size=8.8, bold=True, color=NAVY, align=center, space_after=4)
         p.style = d.styles["CV Contact"]
@@ -452,10 +563,7 @@ def main():
     mode = a.mode or settings.get("mode", "template")
 
     try:
-        check_title(profile, variant)
-        check_summary_numbers(profile, variant)
-        check_own_lines(profile, variant)
-        resolve_experience(profile, variant)  # validate even in own mode
+        validate(profile, variant)
     except FactError as e:
         sys.exit(f"REFUSED: {e}")
 

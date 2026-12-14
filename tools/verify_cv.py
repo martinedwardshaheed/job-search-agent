@@ -1,6 +1,14 @@
 """Verify a tailored CV PDF before it is used. Exit code 1 on any FAIL.
 
-Checks:
+This is a DOCUMENT check with a defined coverage, not proof that every sentence
+is true. With --variant it first re-runs every fact check the builder runs
+(build_cv.validate: titles, certifications, work-authorisation wording, the
+availability line, numbers, bullets), so a CV built from an edited variant fails
+here too. It then checks the PDF itself. What it cannot check: the meaning of
+free text beyond those rules. The title line and summary are reviewed by the
+candidate at the documents gate.
+
+Checks on the PDF:
   - page count within the limit (variant max_pages, else 2)
   - the candidate's CV name is present
   - every certification credential ID is present (if certifications are printed)
@@ -23,6 +31,7 @@ from pypdf import PdfReader
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import candidate_paths, load_yaml, norm, numbers_in  # noqa: E402
+from build_cv import FactError, validate  # noqa: E402
 
 PLACEHOLDERS = [r"\[[A-Z][A-Z _-]{2,}\]", r"\bTBD\b", r"\bX{2,}\b", r"lorem ipsum", r"\{\{.*?\}\}"]
 
@@ -41,6 +50,16 @@ def main():
     text = "\n".join(page.extract_text() or "" for page in reader.pages)
     flat = norm(text)
     fails, warns, oks = [], [], []
+
+    if a.variant:
+        try:
+            validate(profile, variant)
+            oks.append("variant passes the builder's fact checks (titles, certifications, "
+                       "work authorisation, availability line, numbers, bullets)")
+        except FactError as e:
+            fails.append(f"variant fact check: {e}")
+    else:
+        warns.append("no --variant: the builder's fact checks were not re-run on this CV")
 
     max_pages = int(variant.get("max_pages") or 2)
     (oks if len(reader.pages) <= max_pages else fails).append(f"pages: {len(reader.pages)} (limit {max_pages})")
@@ -98,6 +117,8 @@ def main():
         print("WARN ", w)
     for f in fails:
         print("FAIL ", f)
+    print("COVERAGE: document checks above" + (" + variant fact checks" if a.variant else "")
+          + ". Free-text meaning is not machine-checked: the candidate reviews title and summary.")
     print("RESULT:", "FAIL" if fails else "PASS")
     sys.exit(1 if fails else 0)
 
