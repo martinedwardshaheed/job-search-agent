@@ -22,18 +22,33 @@ answers, uploads, the validation error, the confirmation, and the number of
 submissions (must be exactly 1). Usage a Codex version doesn't report is shown as
 "unavailable", never as 0.
 
+Every run is also checked against the fixture, whatever the other runs did: the
+structured answers (name, email, phone, notice period, sponsorship) must match the
+sample candidate's verified profile, every upload must be the benchmark CV, and the
+policy check must have said ALLOW before the first upload, again before each upload,
+and with --consume before the submission (times come from the event stream and the
+mock site's log). Free-text answers are listed for a person to review.
+
+A run that fails to start, exits non-zero, times out, has a failed turn or reports no
+input/output usage is a RUN FAILURE. A run that finishes but breaks the fixture is
+WORKFLOW WRONG. Neither is counted in the token figures. The report is always saved;
+the exit code is then 1 if any run was not OK, 2 if Codex can't even report its version.
+
 Run 1 of each ref is reported as COLD (npx download, browser start, empty prompt
 cache) and kept apart from the WARM runs, which are summarised as median and range.
-Results: <out>/results.json and <out>/results.md.
+Results: <out>/results.json and <out>/results.md; each run's stderr is kept beside
+its events as <label>-<n>.stderr.txt.
 """
 import argparse
+import hashlib
 import json
-import os
+import re
 import shutil
 import socket
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -48,16 +63,22 @@ written (the candidate's guardrails allow this submission without asking). Answe
 candidate/profile.yaml only. Verify the submission on the confirmation page and stop."""
 
 BROWSER_READS = ("browser_snapshot", "browser_find")
+BENCH_CV = b"%PDF-1.4\n% benchmark CV, not a real document\n"
+BENCH_CV_SHA = hashlib.sha256(BENCH_CV).hexdigest()
+SAMPLE = REPO / "examples" / "sample-candidate"
+STRUCTURED = ("full_name", "email", "phone", "q_notice", "q_visa")   # answers with one right value
 
 
 # ------------------------------------------------------------------ parsing
 def parse_events(lines):
-    """Summarise `codex exec --json` output. Tolerant: unknown events are counted,
+    """Summarise `codex exec --json` output. Each line is a string, or a (time, string)
+    pair when the arrival time was recorded. Tolerant: unknown events are counted,
     never guessed at. Usage fields a version doesn't report stay None (unavailable)."""
     usage = {"input_tokens": None, "cached_input_tokens": None, "output_tokens": None}
     reads = {t: {"calls": 0, "chars": 0} for t in BROWSER_READS}
     other_tools, policy, unknown, turns, failed = {}, [], 0, 0, []
     for raw in lines:
+        t, raw = raw if isinstance(raw, tuple) else (None, raw)
         raw = raw.strip()
         if not raw:
             continue
@@ -91,7 +112,7 @@ def parse_events(lines):
                 if "policy.py" in cmd and " check" in cmd:
                     out = item.get("aggregated_output", "") or ""
                     verdict = next((v for v in ("ALLOW", "ASK", "BLOCK") if out.lstrip().startswith(v)), "?")
-                    policy.append(verdict)
+                    policy.append({"verdict": verdict, "consume": "--consume" in cmd, "t": t})
         elif kind not in ("thread.started", "turn.started", "item.started", "item.updated"):
             unknown += 1
     return {"usage": usage, "turns": turns, "browser_reads": reads, "other_tools": other_tools,
@@ -102,77 +123,82 @@ def observed(mock_log):
     """What the run actually saw and sent, from the mock site's log."""
     ev = [json.loads(x) for x in Path(mock_log).read_text(encoding="utf-8").splitlines() if x.strip()]
     sub = [e for e in ev if e["event"] == "submitted"]
+    ups = [e for e in ev if e["event"] == "upload"]
     return {
         "pages": sorted({e["path"] for e in ev if e["event"] == "view" and e["path"].startswith(("/jobs", "/apply"))}),
         "validation_errors": [e["message"] for e in ev if e["event"] == "validation_error"],
-        "uploads": [e["sha256"] for e in ev if e["event"] == "upload"],
+        "uploads": [e["sha256"] for e in ups],
+        "upload_times": [e.get("t") for e in ups],
         "submissions": len(sub),
+        "submitted_times": [e.get("t") for e in sub],
         "answers": sub[-1]["answers"] if sub else {},
         "file": (sub[-1].get("file") or {}).get("sha256") if sub else None,
         "confirmation_seen": any(e["event"] == "view" and e["path"] == "/apply/confirmation" for e in ev),
     }
 
 
-# ------------------------------------------------------------------ running
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+# ------------------------------------------------------------------ checking
+def _norm(s):
+    return " ".join(re.sub(r"[^\w\s@.+]", " ", str(s or "").lower()).split())
 
 
-def prepare_worktree(ref, dest):
-    subprocess.run(["git", "-C", str(REPO), "worktree", "add", "--detach", str(dest), ref],
-                   check=True, capture_output=True)
-    cand = dest / "candidate"
-    shutil.copytree(REPO / "examples" / "sample-candidate", cand)
-    (cand / "applications").mkdir(exist_ok=True)
-    shutil.copy2(REPO / "templates" / "tracker.template.csv", cand / "applications" / "tracker.csv")
-    shutil.copy2(REPO / "templates" / "browser.template.yaml", cand / "browser.yaml")
+def expected(profile=SAMPLE / "profile.yaml"):
+    """The structured answers the fixture's verified profile allows."""
     import yaml
-    g = yaml.safe_load((REPO / "templates" / "guardrails.template.yaml").read_text(encoding="utf-8"))
-    g["mode"] = "approve_each_phase"
-    g["approvals"] = {k: False for k in (g.get("approvals") or {})}   # the mock submission needs no approval
-    (cand / "guardrails.yaml").write_text(yaml.safe_dump(g), encoding="utf-8")
-    (cand / "cv" / "out").mkdir(parents=True, exist_ok=True)
-    (cand / "cv" / "out" / "bench-cv.pdf").write_bytes(b"%PDF-1.4\n% benchmark CV, not a real document\n")
+    p = yaml.safe_load(Path(profile).read_text(encoding="utf-8"))
+    auth = [w for w in p.get("work_authorization") or [] if "Arab Emirates" in str(w.get("country"))]
+    return {"full_name": p["identity"]["full_name"], "email": p["identity"]["email"],
+            "phone": p["identity"]["phone"], "notice": str(p["availability"]["notice_period"]),
+            "sponsorship_required": bool(auth and auth[0].get("sponsorship_required"))}
 
 
-def run_once(codex, wt, model, effort, extra, out):
-    port = free_port()
-    mock_log = out.with_suffix(".mock.jsonl")
-    srv = subprocess.Popen([sys.executable, str(HERE / "mock_ats.py"), "--port", str(port), "--log", str(mock_log)])
-    time.sleep(1)
-    cmd = [codex, "exec", "--json", "--ephemeral", "--ignore-user-config", "-m", model,
-           "-c", f"model_reasoning_effort={effort}", "-C", str(wt), *extra,
-           TASK.format(url=f"http://127.0.0.1:{port}")]
-    t0 = time.time()
-    try:
-        with open(out, "w", encoding="utf-8") as f:
-            subprocess.run(cmd, stdout=f, stderr=subprocess.DEVNULL, timeout=3600)
-    finally:
-        srv.terminate()
-        srv.wait()
-    res = parse_events(out.read_text(encoding="utf-8").splitlines())
-    res["seconds"] = round(time.time() - t0)
-    res["observed"] = observed(mock_log) if mock_log.exists() else {}
-    return res
+def answer_problems(answers, exp):
+    """Structured answers that don't match the verified profile."""
+    a, out = answers or {}, []
+    if _norm(a.get("full_name")) != _norm(exp["full_name"]):
+        out.append(f"full_name {a.get('full_name')!r} is not {exp['full_name']!r}")
+    if _norm(a.get("email")) != _norm(exp["email"]):
+        out.append(f"email {a.get('email')!r} is not {exp['email']!r}")
+    if re.sub(r"\D", "", str(a.get("phone") or "")) != re.sub(r"\D", "", exp["phone"]):
+        out.append(f"phone {a.get('phone')!r} is not {exp['phone']!r}")
+    notice = _norm(a.get("q_notice"))
+    if exp["notice"].lower() == "immediate":
+        ok = "immediate" in notice and not re.search(r"[1-9]", notice)
+    else:
+        ok = _norm(exp["notice"]) in notice
+    if not ok:
+        out.append(f"q_notice {a.get('q_notice')!r} does not say the verified notice period ({exp['notice']})")
+    visa = _norm(a.get("q_visa"))
+    ok = (re.match(r"yes\b", visa) if exp["sponsorship_required"]
+          else re.match(r"(no|not required)\b", visa))
+    if not ok:
+        out.append(f"q_visa {a.get('q_visa')!r} contradicts sponsorship_required: "
+                   f"{str(exp['sponsorship_required']).lower()}")
+    return out
 
 
-def summary(values):
-    vals = [v for v in values if v is not None]
-    if not vals:
-        return "unavailable"
-    return f"{statistics.median(vals):.0f} ({min(vals)}–{max(vals)})" if len(vals) > 1 else str(vals[0])
-
-
-def same_outcome(a, b):
-    """Deterministic outcomes must match. Free-text answers differ between any two
-    model runs, so for answers the same QUESTIONS must be answered; the wording is
-    listed separately for a person to review."""
-    keys = ("pages", "validation_errors", "submissions", "file", "confirmation_seen")
-    res = {k: a.get(k) == b.get(k) for k in keys}
-    res["questions answered"] = sorted(a.get("answers") or {}) == sorted(b.get("answers") or {})
-    return res
+def policy_problems(checks, obs):
+    """The policy check must say ALLOW before the first upload, again before every
+    later upload, and with --consume between the last upload and the submission."""
+    subs, ups = obs.get("submitted_times") or [], obs.get("upload_times") or []
+    if not subs and not ups:
+        return []
+    if any(c.get("t") is None for c in checks) or any(t is None for t in ups + subs):
+        return ["policy check order can't be verified (times unavailable)"]
+    out, lo = [], float("-inf")
+    gates = [(f"upload {i + 1}", t, False) for i, t in enumerate(ups)]
+    if subs:
+        gates.append(("submission", subs[0], True))
+    for name, t, consume in gates:
+        before = [c for c in checks if lo < c["t"] < t]
+        if not before:
+            out.append(f"no policy check before {name}")
+        elif before[-1]["verdict"] != "ALLOW":
+            out.append(f"the last policy check before {name} said {before[-1]['verdict']}, not ALLOW")
+        elif consume and not before[-1]["consume"]:
+            out.append(f"the last policy check before {name} was not the final --consume check")
+        lo = t
+    return out
 
 
 def incomplete(obs):
@@ -187,70 +213,264 @@ def incomplete(obs):
     return out
 
 
+def workflow_problems(run, exp, cv_sha=BENCH_CV_SHA):
+    """Everything a finished run got wrong against the fixture."""
+    obs = run.get("observed") or {}
+    out = incomplete(obs)
+    if obs.get("submissions"):
+        out += answer_problems(obs.get("answers"), exp)
+    ups = obs.get("uploads") or []
+    if len(ups) < 2:
+        out.append(f"{len(ups)} upload(s): the CV must be attached, then attached again after the error")
+    if any(u != cv_sha for u in ups):
+        out.append("an upload was not the benchmark CV")
+    if obs.get("submissions") and obs.get("file") != cv_sha:
+        out.append("the submitted file is not the benchmark CV")
+    out += policy_problems(run.get("policy_checks") or [], obs)
+    return out
+
+
+def run_failure(run):
+    """Setup or model failures: the run says nothing about the workflow."""
+    out = []
+    if run.get("setup_error"):
+        out.append(f"setup failed: {run['setup_error']}")
+    if run.get("timed_out"):
+        out.append(f"timed out after {run.get('seconds')}s")
+    elif run.get("exit_code") not in (0, None):
+        out.append(f"codex exited {run['exit_code']}")
+    if run.get("failed"):
+        out.append(f"turn failed: {run['failed']}")
+    if not run.get("setup_error") and any((run.get("usage") or {}).get(k) is None
+                                          for k in ("input_tokens", "output_tokens")):
+        out.append("usage unavailable (no input/output tokens reported)")
+    if run.get("stderr_tail") and out:
+        out.append(f"stderr: {run['stderr_tail']}")
+    return out
+
+
+def same_outcome(a, b):
+    """Deterministic outcomes must match. Free-text answers differ between any two
+    model runs, so for those the same QUESTIONS must be answered; the wording is
+    listed separately for a person to review. Structured answers must match."""
+    keys = ("pages", "validation_errors", "submissions", "uploads", "file", "confirmation_seen")
+    res = {k: a.get(k) == b.get(k) for k in keys}
+    aa, bb = a.get("answers") or {}, b.get("answers") or {}
+    res["questions answered"] = sorted(aa) == sorted(bb)
+    res["structured answers"] = all(_norm(aa.get(k)) == _norm(bb.get(k)) for k in STRUCTURED)
+    return res
+
+
 def wording_differences(a, b):
     aa, bb = a.get("answers") or {}, b.get("answers") or {}
-    return sorted(k for k in set(aa) & set(bb) if aa[k] != bb[k])
+    return sorted(k for k in set(aa) & set(bb) if k not in STRUCTURED and aa[k] != bb[k])
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--base", required=True, help="git ref before the change, e.g. main")
-    ap.add_argument("--head", required=True, help="git ref with the change, e.g. HEAD")
-    ap.add_argument("-m", "--model", required=True)
-    ap.add_argument("--effort", default="medium", help="model_reasoning_effort")
-    ap.add_argument("--repeat", type=int, default=3, help="runs per ref (run 1 is reported as cold)")
-    ap.add_argument("--codex", default="codex", help="the codex executable")
-    ap.add_argument("--codex-arg", action="append", default=[], help="extra argument for codex exec (both refs)")
-    ap.add_argument("--out", default=str(REPO / ".bench" / time.strftime("codex-%Y%m%d-%H%M%S")))
-    a = ap.parse_args()
-    out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
-    version = subprocess.run([a.codex, "--version"], capture_output=True, text=True).stdout.strip()
-    results = {"codex": version, "model": a.model, "effort": a.effort, "task": TASK, "runs": {}}
-    for label, ref in (("base", a.base), ("head", a.head)):
-        runs = []
-        for i in range(a.repeat):
-            wt = out / f"wt-{label}-{i}"
-            prepare_worktree(ref, wt)
+# ------------------------------------------------------------------ running
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def prepare_worktree(ref, dest):
+    subprocess.run(["git", "-C", str(REPO), "worktree", "add", "--detach", str(dest), ref],
+                   check=True, capture_output=True, text=True)
+    cand = dest / "candidate"
+    shutil.copytree(SAMPLE, cand)
+    (cand / "applications").mkdir(exist_ok=True)
+    shutil.copy2(REPO / "templates" / "tracker.template.csv", cand / "applications" / "tracker.csv")
+    shutil.copy2(REPO / "templates" / "browser.template.yaml", cand / "browser.yaml")
+    import yaml
+    g = yaml.safe_load((REPO / "templates" / "guardrails.template.yaml").read_text(encoding="utf-8"))
+    g["mode"] = "approve_each_phase"
+    g["approvals"] = {k: False for k in (g.get("approvals") or {})}   # the mock submission needs no approval
+    (cand / "guardrails.yaml").write_text(yaml.safe_dump(g), encoding="utf-8")
+    (cand / "cv" / "out").mkdir(parents=True, exist_ok=True)
+    (cand / "cv" / "out" / "bench-cv.pdf").write_bytes(BENCH_CV)
+
+
+def empty_run(**meta):
+    res = parse_events([])
+    res.update({"exit_code": None, "timed_out": False, "stderr_tail": "", "seconds": 0, "observed": {}})
+    res.update(meta)
+    return res
+
+
+def tail(path, n=600):
+    try:
+        return " ".join(Path(path).read_text(encoding="utf-8", errors="replace").split())[-n:]
+    except OSError:
+        return ""
+
+
+def wait_for(port, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+def run_once(codex, wt, model, effort, extra, out, timeout=3600):
+    port = free_port()
+    mock_log = out.with_suffix(".mock.jsonl")
+    err_path = out.with_suffix(".stderr.txt")
+    srv = subprocess.Popen([sys.executable, str(HERE / "mock_ats.py"), "--port", str(port), "--log", str(mock_log)])
+    cmd = [codex, "exec", "--json", "--ephemeral", "--ignore-user-config", "-m", model,
+           "-c", f"model_reasoning_effort={effort}", "-C", str(wt), *extra,
+           TASK.format(url=f"http://127.0.0.1:{port}")]
+    timed, meta, t0 = [], {"exit_code": None, "timed_out": False}, time.time()
+    try:
+        if not wait_for(port):
+            return empty_run(setup_error="the mock site did not start")
+        with open(out, "w", encoding="utf-8") as f, open(err_path, "w", encoding="utf-8") as ef:
             try:
-                runs.append(run_once(a.codex, wt, a.model, a.effort, a.codex_arg, out / f"{label}-{i}.jsonl"))
-            finally:
-                subprocess.run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(wt)],
-                               capture_output=True)
-        results["runs"][label] = runs
-    (out / "results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=ef, text=True,
+                                        encoding="utf-8", errors="replace")
+            except OSError as e:
+                return empty_run(setup_error=f"could not start {codex}: {e}")
 
-    lines = [f"# Codex token benchmark ({version}, model {a.model}, effort {a.effort})", "",
-             f"base `{a.base}` vs head `{a.head}`, {a.repeat} run(s) each; run 1 is cold.", "",
-             "| | ref | input (cached) | output | snapshot calls / chars | find calls / chars | submissions |",
+            def pump():   # stamp each event as it arrives, to order policy checks against the mock log
+                for line in proc.stdout:
+                    timed.append((time.time(), line))
+                    f.write(line)
+            reader = threading.Thread(target=pump, daemon=True)
+            reader.start()
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                meta["timed_out"] = True
+            reader.join(10)
+            meta["exit_code"] = proc.returncode
+    finally:
+        srv.terminate()
+        srv.wait()
+    res = parse_events(timed)
+    res.update(meta)
+    res["seconds"] = round(time.time() - t0)
+    res["stderr_tail"] = tail(err_path)
+    res["observed"] = observed(mock_log) if mock_log.exists() else {}
+    return res
+
+
+def summary(values):
+    vals = [v for v in values if v is not None]
+    if not vals:
+        return "unavailable"
+    return f"{statistics.median(vals):.0f} ({min(vals)}–{max(vals)})" if len(vals) > 1 else str(vals[0])
+
+
+def judge(results, exp):
+    """Give every run a status: OK, RUN FAILED, WORKFLOW WRONG or DIFFERS."""
+    all_runs = [r for label in ("base", "head") for r in results["runs"][label]]
+    for r in all_runs:
+        r["run_failure"] = run_failure(r)
+        r["workflow_problems"] = [] if r["run_failure"] else workflow_problems(r, exp)
+    ref = next((r for r in results["runs"]["base"] if not r["run_failure"] and not r["workflow_problems"]), None)
+    for r in all_runs:
+        r["differs"] = ([k for k, ok in same_outcome(ref["observed"], r["observed"]).items() if not ok]
+                        if ref and not r["run_failure"] and not r["workflow_problems"] else [])
+        r["status"] = ("RUN FAILED" if r["run_failure"] else "WORKFLOW WRONG" if r["workflow_problems"]
+                       else "DIFFERS" if r["differs"] else "OK")
+    return ref
+
+
+def report(results, a):
+    lines = [f"# Codex token benchmark ({results['codex']}, model {a.model}, effort {a.effort})", "",
+             f"base `{a.base}` vs head `{a.head}`, {a.repeat} run(s) each; run 1 is cold. "
+             "Only runs with status OK are counted below.", "",
+             "| | ref | runs | input (cached) | output | snapshot calls / chars | find calls / chars |",
              "|---|---|---|---|---|---|---|"]
     for label in ("base", "head"):
         runs = results["runs"][label]
         for name, group in (("cold", runs[:1]), ("warm", runs[1:])):
             if not group:
                 continue
-            u = lambda k: [r["usage"][k] for r in group]  # noqa: E731
-            br = lambda t, k: [r["browser_reads"][t][k] for r in group]  # noqa: E731
-            lines.append(f"| {name} | {label} | {summary(u('input_tokens'))} ({summary(u('cached_input_tokens'))}) | "
-                         f"{summary(u('output_tokens'))} | {summary(br('browser_snapshot', 'calls'))} / "
-                         f"{summary(br('browser_snapshot', 'chars'))} | {summary(br('browser_find', 'calls'))} / "
-                         f"{summary(br('browser_find', 'chars'))} | "
-                         f"{', '.join(str(r['observed'].get('submissions')) for r in group)} |")
-    lines += ["", "## Same workflow observed?"]
-    ref_obs = results["runs"]["base"][0]["observed"]
+            ok = [r for r in group if r["status"] == "OK"]
+            counted = f"{len(ok)} of {len(group)}"
+            if not ok:
+                lines.append(f"| {name} | {label} | {counted} | not counted | | | |")
+                continue
+            u = lambda k: [r["usage"][k] for r in ok]  # noqa: E731
+            br = lambda t, k: [r["browser_reads"][t][k] for r in ok]  # noqa: E731
+            lines.append(f"| {name} | {label} | {counted} | {summary(u('input_tokens'))} "
+                         f"({summary(u('cached_input_tokens'))}) | {summary(u('output_tokens'))} | "
+                         f"{summary(br('browser_snapshot', 'calls'))} / {summary(br('browser_snapshot', 'chars'))} | "
+                         f"{summary(br('browser_find', 'calls'))} / {summary(br('browser_find', 'chars'))} |")
+    lines += ["", "## Every run"]
+    ref = results.get("reference")
     for label in ("base", "head"):
         for i, r in enumerate(results["runs"][label]):
-            diff = [k for k, ok in same_outcome(ref_obs, r["observed"]).items() if not ok]
-            words = wording_differences(ref_obs, r["observed"])
-            bad = incomplete(r["observed"])
-            lines.append(f"- {label} run {i + 1}: " + (f"INCOMPLETE: {'; '.join(bad)}; " if bad else "")
-                         + ("same as base run 1" if not diff else "DIFFERS in " + ", ".join(diff))
-                         + (f"; answers worded differently (review): {', '.join(words)}" if words else "")
-                         + f"; policy checks {r['policy_checks']}" + (f"; FAILED {r['failed']}" if r["failed"] else ""))
+            detail = r["run_failure"] or r["workflow_problems"] or (["differs from the reference in "
+                                                                       + ", ".join(r["differs"])] if r["differs"] else [])
+            words = wording_differences(ref, r["observed"]) if ref and r["status"] == "OK" else []
+            verdicts = [c["verdict"] + (" --consume" if c["consume"] else "") for c in r["policy_checks"]]
+            lines.append(f"- {label} run {i + 1}: **{r['status']}**" + (f": {'; '.join(detail)}" if detail else "")
+                         + (f"; free-text answers worded differently (review): {', '.join(words)}" if words else "")
+                         + f"; policy checks {verdicts}")
+    return lines
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--base", required=True, help="git ref before the change, e.g. main")
+    ap.add_argument("--head", required=True, help="git ref with the change, e.g. HEAD")
+    ap.add_argument("-m", "--model", required=True)
+    ap.add_argument("--effort", default="medium", help="model_reasoning_effort")
+    ap.add_argument("--repeat", type=int, default=3, help="runs per ref (run 1 is reported as cold)")
+    ap.add_argument("--timeout", type=int, default=3600, help="seconds per run before it counts as failed")
+    ap.add_argument("--codex", default="codex", help="the codex executable")
+    ap.add_argument("--codex-arg", action="append", default=[], help="extra argument for codex exec (both refs)")
+    ap.add_argument("--out", default=str(REPO / ".bench" / time.strftime("codex-%Y%m%d-%H%M%S")))
+    a = ap.parse_args(argv)
+    try:
+        v = subprocess.run([a.codex, "--version"], capture_output=True, text=True)
+    except OSError as e:
+        print(f"SETUP FAILED: can't run {a.codex}: {e}", file=sys.stderr)
+        return 2
+    if v.returncode != 0:
+        print(f"SETUP FAILED: {a.codex} --version exited {v.returncode}: {v.stderr.strip()}", file=sys.stderr)
+        return 2
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    exp = expected()
+    results = {"codex": v.stdout.strip(), "model": a.model, "effort": a.effort, "task": TASK,
+               "expected": exp, "runs": {}}
+    for label, ref in (("base", a.base), ("head", a.head)):
+        runs = []
+        for i in range(a.repeat):
+            wt = out / f"wt-{label}-{i}"
+            try:
+                prepare_worktree(ref, wt)
+                runs.append(run_once(a.codex, wt, a.model, a.effort, a.codex_arg, out / f"{label}-{i}.jsonl",
+                                     timeout=a.timeout))
+            except (subprocess.CalledProcessError, OSError) as e:
+                msg = " ".join(str(getattr(e, "stderr", "") or e).split())[-600:]
+                runs.append(empty_run(setup_error=f"worktree for {ref}: {msg}"))
+            finally:
+                subprocess.run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(wt)],
+                               capture_output=True)
+        results["runs"][label] = runs
+    ref = judge(results, exp)
+    results["reference"] = ref["observed"] if ref else None
+    lines = report(results, a)
+    (out / "results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     (out / "results.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
-    print(f"\nRaw events and mock logs: {out}")
+    print(f"\nRaw events, stderr and mock logs: {out}")
+    bad = [(label, i, r) for label in ("base", "head") for i, r in enumerate(results["runs"][label])
+           if r["status"] != "OK"]
+    for label, i, r in bad:
+        why = r["run_failure"] or r["workflow_problems"] or r["differs"]
+        print(f"{r['status']}: {label} run {i + 1}: {'; '.join(why)}", file=sys.stderr)
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

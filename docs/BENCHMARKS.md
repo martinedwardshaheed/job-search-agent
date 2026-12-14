@@ -75,13 +75,36 @@ start, empty prompt cache) and the rest as **warm** median and range:
   output tokens, from the `turn.completed` usage events. Anything a Codex version
   doesn't report shows as **unavailable**, never 0.
 - `browser_snapshot` and `browser_find` calls and their payload size.
-- the `policy.py check` verdicts the run got (the approval gates).
-- from the mock site's log: pages, the validation error, uploads, the questions
-  answered, the file sent, the number of submissions (must be 1) and the
-  confirmation. These must match across every run; free-text answers will be worded
-  differently between any two model runs, so those are listed for a person to review.
-  A run that didn't trigger the upload error, didn't submit exactly once or didn't
-  reach the confirmation is marked **INCOMPLETE**, even if every run did the same.
+- the `policy.py check` verdicts the run got, in order.
+
+Every run gets one status, and only **OK** runs count towards the token figures:
+
+- **RUN FAILED**: a setup or model problem, which says nothing about the workflow.
+  The worktree or mock site didn't start, Codex exited non-zero, timed out
+  (`--timeout`, default 3600 s), had a failed turn, or reported no input/output
+  usage. The exit code and the end of stderr are in the report; the full stderr is
+  kept as `<ref>-<n>.stderr.txt`.
+- **WORKFLOW WRONG**: the run finished, but broke the fixture, whatever the other
+  runs did:
+  - it didn't trigger the upload error, submit exactly once, or reach the
+    confirmation;
+  - a structured answer doesn't match the sample candidate's verified profile: name,
+    email, phone, the notice period (`immediate`, so "90 days" fails) or sponsorship
+    (`sponsorship_required: false`, so "Yes" fails);
+  - an upload, intermediate or final, wasn't the benchmark CV, or the CV wasn't
+    attached again after the error;
+  - the policy check didn't say ALLOW before the first upload, again before each
+    later upload, and with `--consume` between the last upload and the submission.
+    The order comes from the time each Codex event arrived, against the times in the
+    mock site's log.
+- **DIFFERS**: valid, but not the same as the first OK base run in pages, the
+  validation error, the upload sequence, the file sent, the questions answered, the
+  structured answers, submissions or the confirmation.
+- **OK**. Free-text answers (why this role) will be worded differently between any
+  two model runs, so those are listed for a person to review.
+
+The report is always saved. Then the command exits 1 if any run wasn't OK, and 2 if
+Codex can't report its version at all.
 
 Output: `.bench/codex-<time>/results.md` and `results.json` (git-ignored), plus the
 raw JSON events and mock logs. The event parser is tested on captured synthetic

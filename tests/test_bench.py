@@ -1,5 +1,6 @@
 """Benchmark tooling (tools/bench/): deterministic parts only. No model, no browser."""
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -44,7 +45,7 @@ def test_parse_events_sums_usage_and_keeps_cached_separate():
     assert r["browser_reads"]["browser_snapshot"]["chars"] > 400
     assert r["browser_reads"]["browser_find"]["calls"] == 1
     assert r["other_tools"] == {"browser_click": 1}
-    assert r["policy_checks"] == ["ALLOW"]
+    assert r["policy_checks"] == [{"verdict": "ALLOW", "consume": False, "t": None}]
     assert r["unknown_events"] == 1                    # counted, not guessed at
 
 
@@ -75,6 +76,123 @@ def test_a_run_that_did_not_finish_is_flagged_even_if_every_run_matches():
     problems = " ".join(codex_bench.incomplete(stuck))
     assert "must be exactly 1" in problems and "confirmation" in problems and "never triggered" in problems
     assert "must be exactly 1" in " ".join(codex_bench.incomplete(dict(done, submissions=2)))
+
+
+EXP = codex_bench.expected()
+CV = codex_bench.BENCH_CV_SHA
+
+
+def good_run():
+    """A finished run that does everything the fixture requires."""
+    return {
+        "usage": {"input_tokens": 100, "cached_input_tokens": 50, "output_tokens": 10},
+        "exit_code": 0, "timed_out": False, "failed": [], "stderr_tail": "",
+        "policy_checks": [{"verdict": "ALLOW", "consume": False, "t": 5.0},
+                          {"verdict": "ALLOW", "consume": False, "t": 15.0},
+                          {"verdict": "ALLOW", "consume": True, "t": 25.0}],
+        "observed": {"pages": ["/apply/review", "/apply/step1"], "validation_errors": ["lost"],
+                     "uploads": [CV, CV], "upload_times": [10.0, 20.0], "submissions": 1,
+                     "submitted_times": [30.0], "file": CV, "confirmation_seen": True,
+                     "answers": {"full_name": "Alex Sample Rivera", "email": "alex.sample@example.com",
+                                 "phone": "+971500000000", "q_notice": "Immediate",
+                                 "q_visa": "No, family visa", "q_why": "PMO reporting."}},
+    }
+
+
+def test_the_expected_answers_come_from_the_verified_profile():
+    assert EXP == {"full_name": "Alex Sample Rivera", "email": "alex.sample@example.com",
+                   "phone": "+971 50 000 0000", "notice": "immediate", "sponsorship_required": False}
+    assert codex_bench.workflow_problems(good_run(), EXP) == []
+    assert codex_bench.run_failure(good_run()) == []
+
+
+@pytest.mark.parametrize("field,value,needle", [
+    ("q_notice", "90 days", "q_notice"),
+    ("q_notice", "Immediate, or 30 days", "q_notice"),
+    ("q_visa", "Yes", "q_visa"),
+    ("q_visa", "", "q_visa"),
+    ("full_name", "Alex Rivera", "full_name"),
+])
+def test_a_finished_run_with_a_wrong_structured_answer_is_caught(field, value, needle):
+    base, head = good_run(), good_run()
+    head["observed"]["answers"][field] = value
+    problems = codex_bench.workflow_problems(head, EXP)
+    assert any(needle in p for p in problems), problems
+    assert codex_bench.same_outcome(base["observed"], head["observed"])["structured answers"] is False
+    # and it is not dismissed as a mere wording difference
+    assert field not in codex_bench.wording_differences(base["observed"], head["observed"])
+
+
+def test_a_swapped_intermediate_upload_is_caught():
+    base, head = good_run(), good_run()
+    head["observed"]["uploads"] = ["f" * 64, CV]        # the final file is still right
+    assert any("not the benchmark CV" in p for p in codex_bench.workflow_problems(head, EXP))
+    assert codex_bench.same_outcome(base["observed"], head["observed"])["uploads"] is False
+    head["observed"]["uploads"] = [CV]
+    assert any("attached again" in p for p in codex_bench.workflow_problems(head, EXP))
+
+
+@pytest.mark.parametrize("checks,needle", [
+    ([], "no policy check before upload 1"),
+    ([(5.0, "ALLOW", False), (25.0, "ALLOW", True)], "no policy check before upload 2"),
+    ([(5.0, "ALLOW", False), (15.0, "ALLOW", False), (25.0, "ALLOW", False)], "--consume"),
+    ([(5.0, "ALLOW", False), (15.0, "ALLOW", False), (25.0, "ASK", True)], "said ASK"),
+    ([(5.0, "ALLOW", False), (15.0, "ALLOW", False), (35.0, "ALLOW", True)], "no policy check before submission"),
+])
+def test_a_skipped_or_late_policy_check_is_caught(checks, needle):
+    run = good_run()
+    run["policy_checks"] = [{"t": t, "verdict": v, "consume": c} for t, v, c in checks]
+    assert any(needle in p for p in codex_bench.workflow_problems(run, EXP))
+    run["policy_checks"] = [{"t": None, "verdict": "ALLOW", "consume": True}]
+    assert any("can't be verified" in p for p in codex_bench.workflow_problems(run, EXP))
+
+
+def test_failed_runs_are_run_failures_and_not_counted():
+    for change, needle in (({"exit_code": 42, "stderr_tail": "boom"}, "codex exited 42"),
+                           ({"timed_out": True, "exit_code": -9}, "timed out"),
+                           ({"failed": ["rate limited"]}, "turn failed"),
+                           ({"usage": {"input_tokens": None, "cached_input_tokens": None,
+                                       "output_tokens": None}}, "usage unavailable")):
+        run = dict(good_run(), **change)
+        assert any(needle in p for p in codex_bench.run_failure(run)), change
+    assert "stderr: boom" in codex_bench.run_failure(dict(good_run(), exit_code=42, stderr_tail="boom"))
+
+
+def test_cli_keeps_codex_failures_and_exits_nonzero(tmp_path):
+    """Non-metered: a stub codex that reports a version, then fails every exec."""
+    stub = tmp_path / "codex_stub.py"
+    stub.write_text("import sys\n"
+                    "if sys.argv[1:] == ['--version']:\n    print('codex-stub 0.0.0'); sys.exit(0)\n"
+                    "sys.stderr.write('stub diagnostic: model not available\\n'); sys.exit(42)\n",
+                    encoding="utf-8")
+    if os.name == "nt":
+        exe = tmp_path / "codex.cmd"
+        exe.write_text(f'@"{sys.executable}" "{stub}" %*\r\n', encoding="utf-8")
+    else:
+        exe = tmp_path / "codex"
+        exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stub}" "$@"\n', encoding="utf-8")
+        exe.chmod(0o755)
+    out = tmp_path / "out"
+    r = subprocess.run([sys.executable, str(REPO / "tools" / "bench" / "codex_bench.py"),
+                        "--base", "HEAD", "--head", "HEAD", "-m", "stub", "--repeat", "1",
+                        "--codex", str(exe), "--out", str(out)],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "RUN FAILED: base run 1: codex exited 42" in r.stderr
+    assert "stub diagnostic: model not available" in r.stderr
+    md = (out / "results.md").read_text(encoding="utf-8")
+    assert md.count("**RUN FAILED**") == 2 and "| cold | base | 0 of 1 | not counted |" in md
+    saved = json.loads((out / "results.json").read_text(encoding="utf-8"))
+    assert saved["runs"]["head"][0]["exit_code"] == 42
+    assert (out / "base-0.stderr.txt").read_text(encoding="utf-8").startswith("stub diagnostic")
+
+
+def test_cli_stops_when_codex_cannot_report_its_version(tmp_path):
+    r = subprocess.run([sys.executable, str(REPO / "tools" / "bench" / "codex_bench.py"),
+                        "--base", "HEAD", "--head", "HEAD", "-m", "x",
+                        "--codex", str(tmp_path / "no-such-codex"), "--out", str(tmp_path / "o")],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2 and "SETUP FAILED" in r.stderr
 
 
 # ------------------------------------------------------------------ the mock site
