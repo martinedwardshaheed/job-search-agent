@@ -85,3 +85,21 @@ def test_verify_reruns_fact_checks_on_the_variant(cand):
     v.write_text(yaml.safe_dump(data), encoding="utf-8")
     code, out = run_tool("tools/verify_cv.py", cand, pdf, "--variant", v)
     assert code == 1 and "variant fact check" in out and "COVERAGE" in out
+
+
+def test_country_extension_of_the_note_is_refused_end_to_end(cand):
+    """Review on PR #11: build_cv refuses it, and verify_cv re-checks the variant."""
+    v = cand / "cv" / "variants" / "example_variant.yaml"
+    code, out = build_and_verify(cand, v)                 # the verified UAE note: PASS
+    assert code == 0 and "RESULT: PASS" in out, out
+    data = yaml.safe_load(v.read_text(encoding="utf-8"))
+    data["summary"] = ("PMP-certified PMO professional. Dubai-based on a family visa: no sponsorship "
+                       "required, including for jobs in the United States.")
+    bad = write_variant(cand, "us_extension", data)
+    code, out = run_tool("tools/build_cv.py", cand, bad)
+    assert code != 0 and "REFUSED" in out and "work-authorisation" in out, out
+    # a CV built earlier and paired with the edited variant fails verification too
+    built = sorted((cand / "cv" / "out").glob("*.pdf"))
+    assert built
+    code, out = run_tool("tools/verify_cv.py", cand, built[-1], "--variant", bad)
+    assert code == 1 and "variant fact check" in out, out

@@ -46,7 +46,8 @@ Skills: `resume-tailor`, `resume-ats-optimizer`, `resume-bullet-writer`,
 - No `never_claim_titles` anywhere: headline, summary or re-worded bullets.
 - Right to work: leave `availability_line` out (it is generated from
   `work_authorization` and `availability`) and use the `work_authorization` note
-  verbatim in a summary (as its own sentence or clause). `build_cv.py` refuses any
+  verbatim in a summary, as a sentence of its own with nothing added (put
+  "available immediately" in the next sentence). `build_cv.py` refuses any
   sentence in the headline, summary, re-worded bullets or own-layout lines that
   mentions a visa, permit, sponsorship, residency, leave to remain, settled status,
   citizenship, nationality or passport in other words. Any other wording, e.g. a custom availability line, needs

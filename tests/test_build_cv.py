@@ -276,18 +276,44 @@ def test_work_permit_sentence_passes_once_approved_word_for_word(profile, text):
 
 
 @pytest.mark.parametrize("text", [
-    "Dubai-based on a family visa, no sponsorship required, available immediately.",
+    "Dubai-based on a family visa, no sponsorship required. Available immediately.",
     "Dubai-based on a family visa: no sponsorship required.",
     "PMO professional. Dubai-based on a family visa, no sponsorship required.",
+    "Dubai-based on a family visa: no sponsorship required",
 ])
 def test_profile_note_wording_still_passes(profile, text):
     build_cv.validate(profile, {"title": "PMO Analyst", "summary": text})
 
 
+# Review on PR #11: anything added to the note's sentence can extend the claim.
+NOTE_EXTENDED = [
+    "Dubai-based on a family visa: no sponsorship required, including for jobs in the United States.",
+    "Dubai-based on a family visa: no sponsorship required in the UK or EU.",
+    "Dubai-based on a family visa, no sponsorship required, available immediately.",
+    "Dubai-based on a family visa: no sponsorship required anywhere.",
+    "Based on a family visa: no sponsorship required.",                     # words dropped
+]
+
+
+@pytest.mark.parametrize("text", NOTE_EXTENDED)
+def test_note_sentence_with_anything_added_or_removed_is_refused(profile, text):
+    with pytest.raises(FactError, match="work-authorisation"):
+        build_cv.validate(profile, {"title": "PMO Analyst", "summary": text})
+
+
+def test_approved_line_must_be_the_whole_sentence(profile):
+    line = "Holds a UAE Golden Visa."
+    profile["approved_lines"] = [line]
+    build_cv.validate(profile, {"title": "PMO Analyst", "summary": "PMO professional. " + line})
+    with pytest.raises(FactError, match="work-authorisation"):
+        build_cv.validate(profile, {"title": "PMO Analyst",
+                                    "summary": "Holds a UAE Golden Visa, valid in the US too."})
+
+
 @pytest.mark.parametrize("name", ["example_variant", "neutral"])
 def test_sample_variants_with_own_wording_still_build(cand, name):
     v = cand / "cv" / "variants" / f"{name}.yaml"
-    assert "Dubai-based on a family visa, no sponsorship" in v.read_text(encoding="utf-8")
+    assert "Dubai-based on a family visa, no sponsorship" in " ".join(v.read_text(encoding="utf-8").split())
     code, out = run_tool("tools/build_cv.py", cand, v)
     assert code == 0 and "REFUSED" not in out, out
 

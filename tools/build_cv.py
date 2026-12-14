@@ -131,35 +131,23 @@ AUTH_CLAIM = re.compile(
     r"right to (?:work|live|reside)|authori[sz]ed to work|authori[sz]ation to work|"
     r"eligib(?:le|ility) to work|entitled to work|\bunrestricted\b|\bworldwide\b|"
     r"work anywhere|any country", re.IGNORECASE)
-# Where a sentence may be split around the profile's own wording, so that
-# "Dubai-based on a family visa, no sponsorship required, available immediately."
-# passes on the note "Dubai-based on a family visa: no sponsorship required"
-# while "... no sponsorship required in the US" does not.
-_CLAUSE_START = r"(?:^|[,;:(]\s*|\s[-–—]\s*|\s[|•·]\s*)"
-_CLAUSE_END = r"(?=\s*(?:[,;:)]|\s[-–—]|\s[|•·]|$))"
+def _words_of(text):
+    return re.findall(r"\w+", norm(text))
 
 
-def _wording_pattern(text):
-    """A regex for `text` as a whole clause, tolerant of punctuation between words."""
-    words = re.findall(r"\w+", norm(text))
-    if not words:
-        return None
-    return re.compile(_CLAUSE_START + r"[\W_]*".join(map(re.escape, words)) + r"[.!?]?" + _CLAUSE_END,
-                      re.IGNORECASE)
-
-
-def _auth_sentence_ok(sent, own):
-    """True if every work-authorisation mention in `sent` sits inside one of the
-    profile's own wordings (`own`), used as a whole clause."""
-    core = sent.strip().rstrip(".;!? ")
-    if norm(core) in {norm(o).rstrip(".;!? ") for o in own}:
+def _auth_sentence_ok(sent, notes, approved):
+    """A sentence that mentions work authorisation passes only as a WHOLE sentence:
+    - the same words, in the same order, as a work_authorization note (punctuation
+      between words may differ: "visa, no sponsorship" matches "visa: no sponsorship"), or
+    - exactly an approved_lines entry.
+    Nothing may be added to it ("..., including for jobs in the United States" would
+    extend the claim to another country), so unrelated text such as availability
+    belongs in a separate sentence."""
+    core = norm(sent).rstrip(".;!? ")
+    if core in {norm(a).rstrip(".;!? ") for a in approved}:
         return True
-    rest = core
-    for o in own:
-        pat = _wording_pattern(o)
-        if pat:
-            rest = pat.sub(" | ", rest)
-    return not AUTH_CLAIM.search(rest)
+    words = _words_of(core)
+    return bool(words) and any(words == _words_of(n) for n in notes)
 
 
 def allowed_titles(profile):
@@ -240,15 +228,16 @@ def check_claims(profile, text, where):
                             f"Certifications on file: {sorted(creds) or 'none'}")
 
     if AUTH_CLAIM.search(text):
-        own = {norm(w.get("note")) for w in profile.get("work_authorization") or [] if w.get("note")}
-        own |= {norm(x) for x in profile.get("approved_lines") or []}
+        notes = [w["note"] for w in profile.get("work_authorization") or [] if w.get("note")]
+        approved = list(profile.get("approved_lines") or [])
         sentences = [norm(s) for s in re.split(r"(?<=[.;!?])\s+|\s+[|•]\s+", text) if s.strip()]
         for sent in sentences:
-            if AUTH_CLAIM.search(sent) and not _auth_sentence_ok(sent, own):
+            if AUTH_CLAIM.search(sent) and not _auth_sentence_ok(sent, notes, approved):
                 raise FactError(
                     f"{where} makes a work-authorisation claim that is not the profile's wording: {sent!r}. "
-                    "Use the work_authorization note as written, or have the candidate approve the exact "
-                    "sentence in profile.yaml approved_lines.")
+                    "Use the work_authorization note as written, as a sentence of its own (put "
+                    "availability or anything else in a separate sentence), or have the candidate approve "
+                    "the exact sentence in profile.yaml approved_lines.")
 
 
 def default_availability_line(profile, variant):
