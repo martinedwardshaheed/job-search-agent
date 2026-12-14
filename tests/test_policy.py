@@ -1,5 +1,6 @@
 """policy.py: one guardrail check at the action boundary (issue #5)."""
 import json
+import os
 import shutil
 
 import pytest
@@ -219,3 +220,20 @@ def test_approval_bound_to_query_account_and_provider(pol, field, old, new):
     assert check(pol, a)[0] == 0
     code, out = check(pol, action(pol, "s", **(base | {field: new})))
     assert code == 10 and field in out, out
+
+
+# --------------------------------------------------------------- review 2: consume atomically
+def test_concurrent_consume_allows_exactly_one_send(pol):
+    import subprocess
+    import sys
+    guard(pol, approvals={"outreach_message": True})
+    a = action(pol, "m", kind="message", channel="linkedin", recipient="someone", content="Hello")
+    approve(pol, a)
+    procs = [subprocess.Popen([sys.executable, "tools/policy.py", "check", str(pol), "--action", str(a),
+                               "--today", TODAY, "--consume"], cwd=REPO,
+                              env=dict(os.environ, JSA_TEST_RACE_DELAY="0.3"),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(12)]
+    codes = [p.wait() for p in procs]
+    assert codes.count(0) == 1 and codes.count(10) == 11, codes
+    code, out = check(pol, a)
+    assert code == 10 and "already used" in out

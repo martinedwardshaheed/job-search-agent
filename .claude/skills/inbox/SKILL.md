@@ -27,7 +27,10 @@ argument-hint: "[days, default 3]"
      `--status recruiter-replied`. Assessment, screening, interview, offer, rejection:
      that status. A later rejection keeps the earlier stage in `furthest_status`.
    - A confirmation for a role with an UNRESOLVED attempt (`tracker.py attempts`):
-     it settles it. Run `tracker.py add` with the same job URL / requisition ID.
+     it settles it. Run `tracker.py add` with the requisition ID from the mail whenever it
+     shows one. If you only have a URL and `add` says `AMBIGUOUS` (one generic apply URL
+     shared by several requisitions), change nothing: find the ID in the mail or the
+     applied list, or ask the candidate which role it confirms.
 5. Report time-critical items first. Never open assessment links. Draft replies
    only. Sending follows `approvals.email_send` via `policy.py check`.
 6. An "invite to apply" from a board is a lead, not an application: pass it to

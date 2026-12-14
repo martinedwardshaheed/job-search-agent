@@ -37,7 +37,6 @@ Follow-up dates use working days. The weekend comes from candidate/targets.yaml
 (working_week.weekend, e.g. [sat, sun] or [fri, sat]); default sat+sun.
 """
 import argparse
-import contextlib
 import csv
 import datetime as dt
 import hashlib
@@ -53,7 +52,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import REPO, candidate_paths, load_yaml, norm  # noqa: E402
+from common import REPO, candidate_paths, file_lock, load_yaml, norm  # noqa: E402
 
 FIELDS = (REPO / "templates" / "tracker.template.csv").read_text(encoding="utf-8").strip().split(",")
 # A recruiter reply or real progression. An automated receipt is NOT a reply.
@@ -207,42 +206,10 @@ def write(path, rows):
             os.unlink(tmp)
 
 
-@contextlib.contextmanager
 def tracker_lock(c, timeout=120):
-    """One writer at a time for the tracker AND its attempts, across processes.
-    An OS file lock: released automatically if the process dies."""
+    """One writer at a time for the tracker AND its attempts, across processes."""
     p = candidate_paths(c)["tracker"]
-    p.parent.mkdir(parents=True, exist_ok=True)
-    f = open(p.parent / ".tracker.lock", "a+b")
-    deadline = time.monotonic() + timeout
-    try:
-        while True:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    f.seek(0)
-                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    sys.exit("The tracker is locked by another run for too long. Try again; nothing was changed.")
-                time.sleep(0.02)
-        yield
-    finally:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
-        f.close()
+    return file_lock(p.parent / ".tracker.lock", timeout, "The tracker")
 
 
 def backup(path, label=""):
@@ -308,6 +275,31 @@ def close_attempt(c, rec, resolution):
         key_file(c, rec["key"]).unlink()
     except FileNotFoundError:
         pass
+
+
+def identity(x):
+    return app_id_key(x) or url_key(x) or "title:%s:%s" % title_key(x)
+
+
+def evidence_targets(c, row, rows):
+    """Tracker rows and live attempts this evidence matches, and how many distinct
+    applications they are. Evidence with only a URL can match several requisitions
+    that share one generic apply URL: then it identifies none of them."""
+    hit_rows = [(i, r) for i, r in enumerate(rows) if relation(row, r) == "same"]
+    hit_att = find_attempt(c, row)
+    idents = {identity(r) for _, r in hit_rows} | {identity(a) for a in hit_att}
+    return hit_rows, hit_att, idents
+
+
+def refuse_ambiguous(hit_rows, hit_att, what):
+    print(f"AMBIGUOUS: this {what} has no requisition ID and its URL matches more than one application:")
+    for i, r in hit_rows:
+        print("  tracker " + describe(r, i))
+    for a in hit_att:
+        print(f"  attempt ({a.get('state')}) " + describe(a))
+    print("Nothing was changed; every attempt is kept. Find the requisition ID (confirmation email, "
+          "applied list) and run again with --application_id, or ask the candidate.")
+    sys.exit(2)
 
 
 def ident_row(fields, need_strong=True):
@@ -415,6 +407,8 @@ def cmd_release(c, extra, reason, verified):
     found = find_attempt(c, row)
     if not found:
         sys.exit("No reservation for this requisition.")
+    if len({identity(a) for a in found}) > 1:
+        refuse_ambiguous([], found, "release")
     rec = found[0]
     if rec.get("state") == "submitting" and not verified:
         print("REFUSED: this attempt reached the submit step and may be with the employer. Check the "
@@ -454,12 +448,16 @@ def cmd_add(c, extra, distinct=False):
     if not row["company"] or not row["role_title"]:
         sys.exit("--company and --role_title are required")
 
-    same = [(i, r) for i, r in enumerate(rows) if relation(row, r) == "same"]
+    same, attempts, idents = evidence_targets(c, row, rows)
+    if not app_id_key(row) and len(idents) > 1:
+        refuse_ambiguous(same, attempts, "record")
     if same:   # idempotent: a retried `add` after a crash never makes a second row
-        for a in find_attempt(c, row):
+        for a in attempts:            # a single identity: these are attempts at that same row
             close_attempt(c, a, f"recorded in tracker (existing {describe(*same[0][::-1])})")
         print(f"already recorded, nothing added: {describe(same[0][1], same[0][0])}")
         return
+    if not row["application_id"] and len(attempts) == 1 and attempts[0].get("application_id"):
+        row["application_id"] = attempts[0]["application_id"]   # the evidence settles that attempt
     amb = [(i, r) for i, r in enumerate(rows) if relation(row, r) == "ambiguous"]
     if amb and not distinct:
         for i, r in amb:

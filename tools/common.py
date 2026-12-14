@@ -1,6 +1,9 @@
 """Shared helpers for the Job Search Agent tools."""
+import contextlib
+import os
 import re
 import sys
+import time
 from pathlib import Path
 
 # Windows consoles/pipes may default to a legacy code page; never crash on a character.
@@ -63,3 +66,41 @@ def ym_label(value):
 def numbers_in(text):
     """Numeric tokens in a text (used to catch numbers that are not in the profile)."""
     return set(re.findall(r"\d+(?:[.,]\d+)?", text or ""))
+
+
+@contextlib.contextmanager
+def file_lock(path, timeout=120, what="this file"):
+    """An exclusive cross-process lock (an OS file lock, so it is released if the
+    process dies). Used for every read-check-write of shared state."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = open(path, "a+b")
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    sys.exit(f"{what} is locked by another run for too long. Try again; nothing was changed.")
+                time.sleep(0.02)
+        yield
+    finally:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        f.close()

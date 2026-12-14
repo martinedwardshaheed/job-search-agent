@@ -43,11 +43,13 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import candidate_paths, load_yaml  # noqa: E402
+from common import candidate_paths, file_lock, load_yaml  # noqa: E402
 
 ALLOW, ASK, BLOCK = "ALLOW", "ASK", "BLOCK"
 EXIT = {ALLOW: 0, ASK: 10, BLOCK: 20}
@@ -165,7 +167,9 @@ def load_ledger(root):
 def save_ledger(root, entries):
     p = ledger_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+    tmp.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def rules(root):
@@ -285,33 +289,40 @@ def main():
             bound = payload(action, root)
             print(json.dumps({"payload": bound, "fingerprint": fingerprint(bound)}, indent=2, ensure_ascii=False))
             return
-        if a.command == "approve":
-            bound = payload(action, root)
-            ledger = load_ledger(root)
-            ledger.append({"id": action.get("id", ""), "summary": action.get("summary", ""),
-                           "date": today.isoformat(), "approved_at": dt.datetime.now().isoformat(timespec="seconds"),
-                           "fingerprint": fingerprint(bound), "payload": bound, "used": False})
-            save_ledger(root, ledger)
-            print(f"recorded approval for {action.get('id') or action.get('summary') or action['kind']} "
-                  f"(valid today, {today.isoformat()}, for this exact payload)")
-            return
-        verdict, reasons, bound = decide(root, action, today, a.dry_run)
+        # The ledger is read, checked and written under ONE cross-process lock, so an
+        # approval can be consumed only once: of N simultaneous `check --consume`
+        # calls, exactly one gets ALLOW and the rest see it used and get ASK.
+        with file_lock(ledger_path(root).with_name(".approvals.lock"), what="The approvals ledger"):
+            if a.command == "approve":
+                bound = payload(action, root)
+                ledger = load_ledger(root)
+                ledger.append({"id": action.get("id", ""), "summary": action.get("summary", ""),
+                               "date": today.isoformat(),
+                               "approved_at": dt.datetime.now().isoformat(timespec="seconds"),
+                               "fingerprint": fingerprint(bound), "payload": bound, "used": False})
+                save_ledger(root, ledger)
+                print(f"recorded approval for {action.get('id') or action.get('summary') or action['kind']} "
+                      f"(valid today, {today.isoformat()}, for this exact payload)")
+                return
+            verdict, reasons, bound = decide(root, action, today, a.dry_run)
+            if os.environ.get("JSA_TEST_RACE_DELAY"):      # tests only: widen the check->consume window
+                time.sleep(float(os.environ["JSA_TEST_RACE_DELAY"]))
+            if verdict == ALLOW and a.consume:
+                fp = fingerprint(bound)
+                ledger = load_ledger(root)
+                for e in ledger:
+                    if e.get("fingerprint") == fp and e.get("date") == today.isoformat() and not e.get("used"):
+                        e["used"] = True
+                        e["used_at"] = dt.datetime.now().isoformat(timespec="seconds")
+                        save_ledger(root, ledger)
+                        break
     except PolicyError as e:
         print(f"BLOCK: {e}")
         sys.exit(EXIT[BLOCK])
-    if verdict == ALLOW and a.consume:
-        fp = fingerprint(bound)
-        ledger = load_ledger(root)
-        for e in ledger:
-            if e.get("fingerprint") == fp and e.get("date") == today.isoformat() and not e.get("used"):
-                e["used"] = True
-                save_ledger(root, ledger)
-                break
     print(f"{verdict}: {action.get('summary') or action.get('id') or action['kind']}")
     for r in reasons:
         print("  -", r)
     sys.exit(EXIT[verdict])
-
 
 if __name__ == "__main__":
     main()

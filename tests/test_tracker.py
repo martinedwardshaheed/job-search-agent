@@ -394,3 +394,45 @@ def test_backfill_shared_url_does_not_merge_distinct_ids(cand):
     run_tool(T, "backfill", cand)
     by = {r["application_id"]: r["furthest_status"] for r in rows(cand)}
     assert by == {"A-1": "interview", "B-2": ""}
+
+
+# --------------------------------------------------------------- review 2: ambiguous URL-only evidence
+GENERIC = "https://careers.fabrikam.example/apply"
+
+
+def test_url_only_receipt_never_clears_ambiguous_attempts(cand):
+    add(cand, "Fabrikam", "PMO Analyst", application_id="ATS-1", job_url=GENERIC)
+    for rid in ("ATS-2", "ATS-3"):
+        ident = ["--company", "Fabrikam", "--role_title", "PMO Analyst", "--application_id", rid,
+                 "--job_url", GENERIC]
+        code, out = run_tool(T, "reserve", cand, *ident)
+        assert code == 0, out
+        tok = re.search(r"token: (\S+)", out).group(1)
+        assert run_tool(T, "submitting", cand, *ident, "--token", tok)[0] == 0
+    code, out = run_tool(T, "add", cand, "--company", "Fabrikam", "--role_title", "PMO Analyst",
+                         "--job_url", GENERIC)
+    assert code == 2 and "AMBIGUOUS" in out and "application_id" in out, out
+    code, out = run_tool(T, "attempts", cand)
+    assert "attempts not yet resolved: 2" in out
+    assert len(rows(cand)) == 1
+    # releasing by URL alone is just as ambiguous
+    code, out = run_tool(T, "release", cand, "--company", "Fabrikam", "--job_url", GENERIC,
+                         "--verified-not-submitted", "--reason", "x")
+    assert code == 2 and "AMBIGUOUS" in out
+    # with the requisition ID it resolves exactly one
+    add(cand, "Fabrikam", "PMO Analyst", application_id="ATS-2", job_url=GENERIC)
+    code, out = run_tool(T, "attempts", cand)
+    assert "attempts not yet resolved: 1" in out and "ATS-3" in out
+    assert len(rows(cand)) == 2
+
+
+def test_url_only_receipt_with_a_unique_target_still_resolves(cand):
+    ident = ["--company", "Fabrikam", "--role_title", "PMO Analyst", "--application_id", "ATS-9",
+             "--job_url", GENERIC]
+    code, out = run_tool(T, "reserve", cand, *ident)
+    tok = re.search(r"token: (\S+)", out).group(1)
+    assert run_tool(T, "submitting", cand, *ident, "--token", tok)[0] == 0
+    code, out = run_tool(T, "add", cand, "--company", "Fabrikam", "--role_title", "PMO Analyst",
+                         "--job_url", GENERIC)
+    assert code == 0, out
+    assert "attempts not yet resolved: 0" in run_tool(T, "attempts", cand)[1]
