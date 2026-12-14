@@ -3,7 +3,15 @@
 Runs on the FICTIONAL sample candidate in a temporary folder; it never touches
 candidate/. Exit code 1 if a required check fails.
 
-Usage: python tools/selftest.py [--skip-claude]
+Usage: python tools/selftest.py [--runtime claude|codex] [--skip-claude]
+
+  --runtime claude  (default) checks Claude Code: CLI, MCP registration, skills.
+  --runtime codex   checks Codex instead and never needs the Claude CLI: Codex
+                    skill locations, and that Codex's browser config matches
+                    candidate/browser.yaml.
+  --skip-claude     Claude runtime without the Claude CLI checks (e.g. CI).
+
+The Playwright browser server is only required in the Playwright engines.
 """
 import os
 import shutil
@@ -34,8 +42,23 @@ def run(args, cwd=REPO, timeout=120):
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
 
+def arg(name, default):
+    if name in sys.argv:
+        i = sys.argv.index(name)
+        if i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    for a in sys.argv:
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return default
+
+
 def main():
     skip_claude = "--skip-claude" in sys.argv
+    runtime = arg("--runtime", "claude")
+    if runtime not in ("claude", "codex"):
+        sys.exit("--runtime must be claude or codex")
+    print(f"       runtime: {runtime}")
 
     check("Python 3.10+", sys.version_info >= (3, 10), "install Python 3.10 or newer")
     for mod, pkg in (("docx", "python-docx"), ("reportlab", "reportlab"), ("pypdf", "pypdf"), ("yaml", "PyYAML")):
@@ -46,20 +69,26 @@ def main():
             check(f"python package {pkg}", False, "pip install -r tools/requirements.txt")
 
     check("Node.js / npx on PATH", shutil.which("npx") is not None, "install Node.js 18+ from nodejs.org")
-    claude = shutil.which("claude")
-    check("Claude Code CLI on PATH", claude is not None, "install Claude Code (see README → Setup)")
 
-    engine = "playwright-profile"
+    bcfg = {"engine": "playwright-profile"}
     bfile = REPO / "candidate" / "browser.yaml"
     if bfile.exists():
         try:
             import yaml
-            engine = (yaml.safe_load(bfile.read_text(encoding="utf-8")) or {}).get("engine", engine)
+            bcfg = yaml.safe_load(bfile.read_text(encoding="utf-8")) or bcfg
         except Exception:  # noqa: BLE001
             pass
+    engine = bcfg.get("engine") or "playwright-profile"
     print(f"       browser engine: {engine}" + ("" if bfile.exists() else " (default; not onboarded yet)"))
 
-    if claude and not skip_claude:
+    claude = shutil.which("claude")
+    if runtime == "codex":
+        codex_checks(bcfg, engine)
+    else:
+        check("Claude Code CLI on PATH", claude is not None, "install Claude Code (see README → Setup)",
+              required=not skip_claude)
+
+    if runtime == "claude" and claude and not skip_claude:
         try:
             out = run([claude, "mcp", "list"], timeout=90).stdout
             if engine.startswith("playwright"):
@@ -76,13 +105,19 @@ def main():
     r = run([PY, "tools/sync_codex.py", "--check"])
     check("Codex config in sync with .claude/ (AGENTS.md, .codex/agents, .agents/skills)",
           r.returncode == 0 and (REPO / "AGENTS.md").exists(), "python tools/sync_codex.py")
-    check("Codex CLI on PATH (optional, only for Codex users)", shutil.which("codex") is not None,
-          "optional; see README → Using OpenAI Codex", required=False)
+    if runtime == "claude":
+        check("Codex CLI on PATH (optional, only for Codex users)", shutil.which("codex") is not None,
+              "optional; see README → Using OpenAI Codex", required=False)
 
-    skills_dirs = [REPO / ".agents" / "skills", REPO / ".claude" / "skills", Path.home() / ".claude" / "skills"]
+    if runtime == "codex":
+        skills_dirs = [REPO / ".agents" / "skills", Path.home() / ".agents" / "skills",
+                       Path.home() / ".codex" / "skills"]
+        fix = "npx -y skills install --agent codex   (run in the repo folder)"
+    else:
+        skills_dirs = [REPO / ".agents" / "skills", REPO / ".claude" / "skills", Path.home() / ".claude" / "skills"]
+        fix = "npx -y skills install --agent claude-code   (run in the repo folder)"
     has_resume_skills = any((d / "resume-tailor").exists() for d in skills_dirs)
-    check("ResumeSkills installed (resume-tailor etc.)", has_resume_skills,
-          "npx -y skills install --agent claude-code   (run in the repo folder)")
+    check("ResumeSkills installed (resume-tailor etc.)", has_resume_skills, fix)
     check("LibreOffice (optional, for 'own layout' CV PDFs)",
           any(shutil.which(n) for n in ("soffice", "libreoffice")) or
           Path(r"C:\Program Files\LibreOffice\program\soffice.exe").exists(),
@@ -134,6 +169,39 @@ def main():
     failed = [n for n, ok, _, req in results if req and not ok]
     print("\nSELFTEST:", "PASS" if not failed else f"FAIL ({len(failed)} required check(s) failed)")
     sys.exit(1 if failed else 0)
+
+
+def codex_checks(bcfg, engine):
+    codex = shutil.which("codex")
+    check("Codex CLI on PATH", codex is not None,
+          "optional if you use the Codex app or IDE extension; see README → Using OpenAI Codex",
+          required=False)
+    check("Codex agents and skills present (.codex/agents, .agents/skills)",
+          any((REPO / ".codex" / "agents").glob("*.toml"))
+          and (REPO / ".agents" / "skills" / "job-search" / "SKILL.md").exists(),
+          "python tools/sync_codex.py")
+    try:
+        sys.path.insert(0, str(REPO / "tools"))
+        import browser_setup
+    except Exception as e:  # noqa: BLE001
+        check("browser config readable", False, f"pip install -r tools/requirements.txt ({e})")
+        return
+    if engine.startswith("playwright"):
+        problem = browser_setup.codex_mismatch(bcfg)
+        check(f"Codex browser server matches browser.yaml ({engine})", problem is None,
+              (problem or "") + "\n        apply: python tools/browser_setup.py --runtime codex show")
+        if codex:
+            try:
+                out = run([codex, "mcp", "list"], timeout=60).stdout
+                check("Codex lists the playwright MCP server", "playwright" in out.lower(),
+                      "trust this folder in Codex (it loads .codex/config.toml), then restart Codex",
+                      required=False)
+            except Exception as e:  # noqa: BLE001
+                check("codex mcp list", False, f"could not run it: {e}", required=False)
+    elif engine == "claude-in-chrome":
+        check("browser engine usable in Codex", False, browser_setup.codex_mismatch(bcfg))
+    else:
+        check(f"browser engine {engine}: no browser server needed", True)
 
 
 if __name__ == "__main__":
