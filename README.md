@@ -294,9 +294,19 @@ an assessment link · never solves a CAPTCHA/OTP · never pays or sends ID befor
 offer · stops on platform warnings · consistent answers across employers.
 
 Claude Code's own permission prompts are a second safety layer. The shared
-`.claude/settings.json` pre-allows only read-only browser actions and the repo's
-own scripts. For a smoother autopilot you can allow more in your personal
-`.claude/settings.local.json` (not committed).
+`.claude/settings.json` pre-allows only read-only browser actions, the repo's
+own scripts and `python tools/policy.py check`. For a smoother autopilot you can
+allow more in your personal `.claude/settings.local.json` (not committed).
+
+**Your approvals are recorded only through a prompt you see.** When you say yes in
+chat, the agent runs `python tools/policy.py approve candidate --action <file>
+--fingerprint <fp>` as its own command, never chained with other commands. The
+fingerprint is the one `check` printed when it asked you; `approve` refuses any
+other, so the prompt shows which payload you're approving. Confirm it only if you
+just approved that action. **Never add `approve` to an allow list**, and don't
+allow `Bash(python tools/policy.py:*)` or `policy.py *` either: that would let the
+agent record approvals you never saw. Allow `check` only. In Codex, likewise,
+never mark `policy.py approve` as trusted or "don't ask again".
 
 ---
 
@@ -466,6 +476,14 @@ python tools/selftest.py --runtime codex     # never needs the Claude CLI
 
 Guardrails, approvals, the non-negotiable rules and the `candidate/` folder work
 exactly the same, so a candidate can even switch tools mid-search.
+
+**Approvals in Codex:** the agent records your yes with
+`python tools/policy.py approve … --fingerprint <fp>`, run as its own command.
+Never add that command, or a `policy.py` prefix, to Codex's approved or trusted
+commands, and never answer its prompt with "don't ask again". Codex prompts only
+for commands its approval policy escalates: if yours lets sandboxed commands run
+without asking, `approve` runs without your confirmation too, so pick an approval
+setting that asks for it.
 
 **For contributors:** edit agents and skills only in `.claude/`, then run
 `python tools/sync_codex.py`. The self-test fails if the Codex copies are out of date.

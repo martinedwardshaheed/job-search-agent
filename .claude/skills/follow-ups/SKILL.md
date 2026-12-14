@@ -16,7 +16,7 @@ description: Find applications whose follow-up is due (day 5–7 and day 12 afte
    email, `outreach_message` for a LinkedIn message). For each draft write an action
    file (`"kind": "follow_up"`, `"channel"`, `"recipient"`, `"content"`) and run
    `python tools/policy.py check candidate --action <file>`. `ASK` → show the exact
-   recipient and text and wait; on approval, `policy.py approve`. `BLOCK` (pause,
+   recipient and text and wait; on approval, `policy.py approve … --fingerprint <fp>` as its own command. `BLOCK` (pause,
    dry-run, manual mode, or the candidate sends email themselves) → hand the draft to
    the candidate. Re-run `check --consume` immediately before sending.
 5. After sending (or the candidate confirming they sent it), set

@@ -27,6 +27,24 @@ def test_github_workflows_are_valid_yaml():
         assert isinstance(d, dict) and d.get("jobs"), f
 
 
+def test_settings_never_allow_policy_approve():
+    """`approve` must always show the candidate a permission prompt (#10)."""
+    import re
+    allow = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert "Bash(python tools/policy.py check:*)" in allow
+    for rule in allow:
+        m = re.fullmatch(r"Bash\((.*)\)", rule.strip())
+        if not m or "policy" not in m.group(1):
+            continue
+        cmd = m.group(1)
+        # Anything that could match `python tools/policy.py approve ...` or `... halt ...`.
+        assert not re.search(r"\b(approve|halt)\b", cmd), rule
+        assert re.fullmatch(r"python tools/policy\.py (check|show)(:\*| .*)?", cmd), \
+            f"{rule}: only check/show may be allowed, never a policy.py wildcard"
+    for rule in allow:
+        assert rule.strip() not in ("Bash", "Bash(*)", "Bash(:*)", "Bash(python:*)", "Bash(python *)"), rule
+
+
 def test_agent_and_skill_frontmatter():
     for f in list((REPO / ".claude" / "agents").glob("*.md")) + list((REPO / ".claude" / "skills").glob("*/SKILL.md")):
         text = f.read_text(encoding="utf-8")
@@ -93,9 +111,9 @@ def test_switching_engine_drops_old_options(bdir):
 
 
 def test_windows_uses_cmd_wrapper(monkeypatch):
-    monkeypatch.setattr(browser_setup.os, "name", "nt")
+    monkeypatch.setattr(browser_setup, "WINDOWS", True)
     assert browser_setup.server_command(["npx", "x"])[:2] == ["cmd", "/c"]
-    monkeypatch.setattr(browser_setup.os, "name", "posix")
+    monkeypatch.setattr(browser_setup, "WINDOWS", False)
     assert browser_setup.server_command(["npx", "x"]) == ["npx", "x"]
 
 
@@ -126,9 +144,9 @@ def test_printed_codex_block_is_valid_and_matches(tmp_path, monkeypatch):
     tomllib.loads(f.read_text(encoding="utf-8"))
     assert browser_setup.codex_mismatch(c, [f]) is None
     # the Windows form (cmd /c npx ...) counts as the same server
-    monkeypatch.setattr(browser_setup.os, "name", "nt")
+    monkeypatch.setattr(browser_setup, "WINDOWS", True)
     f.write_text(browser_setup.codex_block(c), encoding="utf-8")
-    monkeypatch.setattr(browser_setup.os, "name", "posix")
+    monkeypatch.setattr(browser_setup, "WINDOWS", False)
     assert browser_setup.codex_mismatch(c, [f]) is None
 
 

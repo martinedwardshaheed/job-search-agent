@@ -69,9 +69,13 @@ def template_playwright():
     return copy.deepcopy((yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")) or {}).get("playwright") or {})
 
 
+# Tests switch this instead of os.name: patching os.name breaks pathlib on Python 3.10.
+WINDOWS = os.name == "nt"
+
+
 def server_command(args):
     """Native Windows can't start npx directly as an MCP server process."""
-    return (["cmd", "/c"] + args) if os.name == "nt" else args
+    return (["cmd", "/c"] + args) if WINDOWS else args
 
 HELP_AFTER = {
     "playwright-profile": "A separate browser window opens the first time an agent browses. "
