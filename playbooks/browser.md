@@ -34,6 +34,26 @@ Claude Code, approve the MCP server, or start their browser.
 - Engine-specific traps (overlays, shadow DOM, file-chooser queues, numeric fields):
   `playbooks/platform-quirks.md`. These are mostly site behaviour and apply to all engines.
 
+## Reading pages: look at what the step needs, not the whole page
+
+A full page snapshot of an applicant-tracking page carries the site menu, the job
+text and the footer, often several thousand tokens, and the run pays for it every
+time. Looking at the part the step needs gives the same information for a fraction
+of that. **Never skip a look to save tokens**: when in doubt, look.
+
+| Moment | Look at |
+|---|---|
+| First time on a page | The whole page, once (you don't know its layout yet) |
+| Filling a form you've seen | The form only: snapshot with `target` set to the form or section |
+| Finding one field or button | Search the page for its label (`browser_find` in Playwright) |
+| After a page change, an upload or a Save/Next click | Search the **whole page** for errors (`/error\|required\|invalid\|failed/i`), then the form |
+| Review page before Submit, and the confirmation after it | The whole page, every time (the review checklist and rule 6 need it) |
+
+- Playwright saves the page after each action to `.playwright-mcp/page-*.yml`. Don't
+  open those files whole; search them (Grep) for the label you need.
+- Claude in Chrome: the same idea with its own tools (find an element, read one
+  region) rather than reading the whole page.
+
 ## Files (CV uploads)
 
 - `can_upload_files: true` → upload the exact file named in the brief, then check

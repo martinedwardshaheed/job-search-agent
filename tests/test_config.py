@@ -45,6 +45,21 @@ def test_settings_never_allow_policy_approve():
         assert rule.strip() not in ("Bash", "Bash(*)", "Bash(:*)", "Bash(python:*)", "Bash(python *)"), rule
 
 
+def test_fixed_load_of_every_agent_is_within_budget():
+    """What every run loads before working (AGENTS.md, instructions, files it must
+    read) stays within tools/token_budget.py's budgets."""
+    code, out = run_tool("tools/token_budget.py", "--check")
+    assert code == 0, out
+
+
+def test_token_budget_sees_each_agents_reads():
+    import token_budget
+    rows = {name: parts for name, _, _, parts in token_budget.measure()}
+    assert {"candidate/profile.yaml", "playbooks/platform-quirks.md", "playbooks/browser.md"} <= set(rows["agent:application-agent"])
+    assert any(k.startswith("markets/") for k in rows["agent:job-scout"])
+    assert len([n for n in rows if n.startswith("agent:")]) == len(list((REPO / ".claude" / "agents").glob("*.md")))
+
+
 def test_agent_and_skill_frontmatter():
     for f in list((REPO / ".claude" / "agents").glob("*.md")) + list((REPO / ".claude" / "skills").glob("*/SKILL.md")):
         text = f.read_text(encoding="utf-8")
