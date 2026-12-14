@@ -16,6 +16,7 @@ credentials*
 
 # Browser automation artefacts (screenshots, page snapshots, profiles)
 .playwright-mcp/
+.bench/
 .pw-*/
 *.png
 *.jpg
