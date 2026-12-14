@@ -45,19 +45,49 @@ def test_settings_never_allow_policy_approve():
         assert rule.strip() not in ("Bash", "Bash(*)", "Bash(:*)", "Bash(python:*)", "Bash(python *)"), rule
 
 
-def test_fixed_load_of_every_agent_is_within_budget():
-    """What every run loads before working (AGENTS.md, instructions, files it must
-    read) stays within tools/token_budget.py's budgets."""
-    code, out = run_tool("tools/token_budget.py", "--check")
+@pytest.mark.parametrize("runtime", ["claude", "codex"])
+def test_fixed_load_of_every_agent_is_within_budget(runtime):
+    """What every run loads before working stays within tools/token_budget.py's budgets."""
+    code, out = run_tool("tools/token_budget.py", "--runtime", runtime, "--check")
     assert code == 0, out
+    assert "ESTIMATED" in out and "not measured model usage" in out
 
 
-def test_token_budget_sees_each_agents_reads():
+def test_token_budget_inventories_come_from_each_runtimes_own_files():
     import token_budget
-    rows = {name: parts for name, _, _, parts in token_budget.measure()}
-    assert {"candidate/profile.yaml", "playbooks/platform-quirks.md", "playbooks/browser.md"} <= set(rows["agent:application-agent"])
-    assert any(k.startswith("markets/") for k in rows["agent:job-scout"])
-    assert len([n for n in rows if n.startswith("agent:")]) == len(list((REPO / ".claude" / "agents").glob("*.md")))
+    for runtime, agents, skills in (("claude", ".claude/agents", ".claude/skills"),
+                                    ("codex", ".codex/agents", ".agents/skills")):
+        items = token_budget.instructions(runtime)
+        assert {n for n, _, _ in items if n.startswith("agent:")} == \
+            {"agent:" + f.stem for f in (REPO / ".claude" / "agents").glob("*.md")}
+        for name, text, src in items:
+            rel = src.relative_to(REPO).as_posix()
+            assert rel.startswith(agents if name.startswith("agent:") else skills), rel
+            assert text.strip(), name
+    # Codex agents count the decoded developer_instructions, not the TOML file
+    codex = {n: t for n, t, _ in token_budget.instructions("codex")}
+    assert not codex["agent:cv-tailor"].lstrip().startswith(("name", "description", "["))
+    # CLAUDE.md is Claude Code only
+    rows, _ = token_budget.measure("codex")
+    assert not any("CLAUDE.md" in k for _, _, _, parts in rows for k in parts)
+    rows, _ = token_budget.measure("claude")
+    assert all(any("CLAUDE.md" in k for k in parts) for _, _, _, parts in rows)
+
+
+def test_token_budget_counts_agents_md_reads_and_reports_stand_ins():
+    import token_budget
+    rows, inv = token_budget.measure("claude")
+    app = next(parts for name, _, _, parts in rows if name == "agent:application-agent")
+    keys = " ".join(app)
+    # the every-session reads from AGENTS.md, which application-agent's own list leaves out
+    for f in ("candidate/targets.yaml", "markets/gulf.md", "candidate/applications/tracker.csv"):
+        assert f in keys, f
+    # each file once, even when both AGENTS.md and the agent name it
+    assert sum("candidate/profile.yaml" in k for k in app) == 1
+    assert inv.stand_ins["candidate/profile.yaml"] == "examples/sample-candidate/profile.yaml"
+    assert inv.stand_ins["candidate/lessons.md"] == "templates/lessons.template.md"
+    assert any("tracker.csv rows" in o for o in inv.omitted)
+    assert {"candidate/queue/", "candidate/state/"} <= inv.omitted
 
 
 def test_agent_and_skill_frontmatter():

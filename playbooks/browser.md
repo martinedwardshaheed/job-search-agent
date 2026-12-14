@@ -38,21 +38,34 @@ Claude Code, approve the MCP server, or start their browser.
 
 A full page snapshot of an applicant-tracking page carries the site menu, the job
 text and the footer, often several thousand tokens, and the run pays for it every
-time. Looking at the part the step needs gives the same information for a fraction
-of that. **Never skip a look to save tokens**: when in doubt, look.
+time. Looking at the part the step needs gives the same information for less.
+**Never skip a look to save tokens**: when in doubt, look.
 
 | Moment | Look at |
 |---|---|
-| First time on a page | The whole page, once (you don't know its layout yet) |
-| Filling a form you've seen | The form only: snapshot with `target` set to the form or section |
-| Finding one field or button | Search the page for its label (`browser_find` in Playwright) |
-| After a page change, an upload or a Save/Next click | Search the **whole page** for errors (`/error\|required\|invalid\|failed/i`), then the form |
+| A new page loads (first visit, or Next/Save took you to another page) | The whole page, once (you don't know its layout yet) |
+| Filling a form you've already seen | The form only: snapshot with `target` set to the form or section |
+| Finding one field or button | Search the live page for its label (`browser_find`) |
+| Next/Save/upload and the **same page** came back | Search the **whole page** for errors (`/error\|required\|invalid\|failed\|problem\|did not complete/i`), then the form. Errors often sit in a banner **outside** the form |
 | Review page before Submit, and the confirmation after it | The whole page, every time (the review checklist and rule 6 need it) |
 
-- Playwright saves the page after each action to `.playwright-mcp/page-*.yml`. Don't
-  open those files whole; search them (Grep) for the label you need.
-- Claude in Chrome: the same idea with its own tools (find an element, read one
-  region) rather than reading the whole page.
+- **If a targeted read fails, comes back empty, or you aren't sure it shows the
+  page as it is now, take a fresh whole-page snapshot.** A narrow read is a saving,
+  never a reason to act on a guess.
+- `browser_find` always searches the **live** page; it can't be stale. Its `filename`
+  only saves the results; it doesn't search an older file.
+- Playwright also saves the page after each action to `.playwright-mcp/page-*.yml`.
+  Older files show the page before your last action: search only the newest one
+  (Grep), never act on an older one, and don't open them whole.
+- Playwright uploads only files inside the project folder. Your CVs in
+  `candidate/cv/out/` are; copy anything else there first.
+- These are the same Playwright tools in Claude Code and Codex. Claude in Chrome:
+  the same idea with its own tools (find an element, read one region).
+- Why: on the local mock site (`tools/bench/browser_reads.py`) these rules read
+  about a quarter less than whole-page reads at every look, with the same uploads,
+  one submission and nothing missed. Reading only the form, without the error
+  search, missed the banner and got stuck. Measured model usage per runtime:
+  README → Keeping costs down.
 
 ## Files (CV uploads)
 

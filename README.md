@@ -237,49 +237,65 @@ summary shorter"). Weekly: `/weekly-review`. Before an interview:
 
 ## Keeping costs down
 
-Every run uses tokens from your Claude (or Codex) plan. The agents are built to
-spend them on the work, not on overhead, and **nothing here lowers the quality of
-your CVs, answers or applications**.
+Every run uses tokens from your Claude or OpenAI (Codex) plan. The agents are built
+to spend them on the work, not on overhead, and **nothing here lowers the quality
+of your CVs, answers or applications**.
 
 **Where the tokens go**
 - **Starting an agent.** Each specialist starts fresh and reads the rules, its
-  instructions and the files it needs (your profile, guardrails, a playbook):
-  about 3,500–11,000 tokens. `python tools/token_budget.py` shows the figure for
-  each agent, and the tests keep it within budget.
-- **Reading web pages.** A full snapshot of an application page can be several
-  thousand tokens. The agents read the whole page the first time, on the review page
-  and on the confirmation, and otherwise look only at the form or search for the
-  field they need (`playbooks/browser.md`). On a test application form, looking at
-  the form instead of the whole page was about 13 times smaller.
-- **Loops.** Every `/loop` round re-reads your state and may start agents.
+  instructions and the files it needs (your profile, guardrails, targets, market
+  pack, a playbook): an estimated 7,300–13,200 tokens on the sample candidate.
+  `python tools/token_budget.py --runtime claude|codex` shows the estimate per agent,
+  what stood in for your own files, and what it can't count (your tracker rows, run
+  state); the tests keep it within budget.
+- **Reading web pages.** A whole-page snapshot of an application page can be several
+  thousand tokens. The agents read a page whole when it first loads, on the review
+  page and on the confirmation; otherwise they read the form or search the page, and
+  after every Next or upload they search the whole page for errors
+  (`playbooks/browser.md`). On the local mock application site that read about a
+  quarter less than whole-page reads at every look, with the same uploads, one
+  submission and nothing missed ([benchmarks](docs/BENCHMARKS.md)).
+- **Repeated rounds.** Each round (a `/loop` firing in Claude Code, a run or an
+  automation in Codex) re-reads your state and may start agents.
 
 **Check your usage**
-- Claude Code: `/context` shows what fills the current conversation, `/cost`
-  shows a session's tokens and cost on API billing, and `/usage` shows your plan's
-  limits. Codex: `/status`. Command names change between versions: `/help` lists them.
+- **Claude Code:** `/context` shows what fills the current conversation, `/cost` a
+  session's tokens and cost on API billing, `/usage` your plan's limits. `/help`
+  lists the commands your version has.
+- **Codex:** `/status` in the Codex CLI shows the session's settings and token use
+  *as that version displays it*; that's a display, not a measurement, and not your
+  bill. Measured input, cached-input and output tokens come from `codex exec --json`
+  (its `turn.completed` usage events): `tools/bench/codex_bench.py` runs and reads
+  them ([benchmarks](docs/BENCHMARKS.md)). What you're billed is on your OpenAI
+  account or ChatGPT plan page.
 
 **Habits that save tokens without changing results**
 - **Answer approvals in one go** (`approve 1,3,4`) rather than one per message: each
   reply wakes the orchestrator.
-- **Pick a loop pace that fits your day.** `/loop 3h /job-search` is plenty for most
-  searches. Don't leave a short loop running overnight; `/loop` stops when you close
-  the session.
-- **`/clear` between unrelated tasks** (e.g. after interview prep, before a search
-  round). Nothing is lost: runs resume from `candidate/state/`.
+- **Pick a pace that fits your day.** Claude Code: `/loop 3h /job-search` is plenty
+  for most searches; don't leave a short loop running overnight (`/loop` stops when
+  you close the session). Codex: run `$job-search` when you want a round, or set a
+  Codex automation on a schedule you'd check anyway.
+- **A fresh session between unrelated tasks** (e.g. after interview prep, before a
+  search round): `/clear` in Claude Code, a new session in Codex. Nothing is lost:
+  runs resume from `candidate/state/`.
 - **Keep `lessons.md` to rules, not stories.** Most agents read it on every run.
 - **Paste, don't browse, when you already have it.** If you have the job description
   or a recruiter's email open, pasting it is cheaper than an agent finding it.
 
 **Savings that can cost quality (not recommended)**
-- A cheaper model (`/model`) for the whole session also runs the agents that tailor
-  your CV and answer screening questions. If you try it, keep it to sweeps and
-  reports, and switch back before documents and applications.
+- A cheaper model for the whole session (`/model` in Claude Code, `-m`/`/model` in
+  Codex) also runs the agents that tailor your CV and answer screening questions. If
+  you try it, keep it to sweeps and reports, and switch back before documents and
+  applications.
 - Skipping the inbox check, the review-page check or the follow-up step. These
   exist because expired invitations and wrong uploads cost more than any token.
 
-**For contributors:** `python tools/token_budget.py --detail` breaks down what each
-agent and skill loads. The tests fail if a change pushes one over its budget; raise
-a budget only on purpose, and say why in the PR.
+**For contributors:** `python tools/token_budget.py --detail` (add `--runtime codex`)
+breaks down what each agent and skill loads; the tests fail if a change pushes one
+over its budget. Changes to how agents read pages or files are checked on the mock
+site before they ship (`docs/BENCHMARKS.md`): same questions, answers, uploads,
+errors, approval checks and one confirmation, and the token figures for Codex.
 
 ---
 
@@ -431,8 +447,10 @@ playbooks/                proven methods: screening, platform quirks, documents,
                           outreach, pipeline maths, assessments & interviews
 templates/                blank profile, guardrails, targets, tracker, lessons, CV settings
 tools/                    build_cv · docx_to_pdf · verify_cv · tracker · policy · browser_setup · init_candidate · selftest · token_budget
+tools/bench/              mock application site and token benchmarks (docs/BENCHMARKS.md)
 examples/sample-candidate a FICTIONAL candidate for testing and as a worked example
 docs/ORCHESTRATION.md     how the pipeline, gates and loops fit together
+docs/BENCHMARKS.md        how token changes are measured, and the results
 candidate/                YOUR data, created by /onboard, never committed
 ```
 
