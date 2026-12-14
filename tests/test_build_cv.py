@@ -228,3 +228,70 @@ def test_issue4_pipeline_fails_at_build(cand, field, value):
     v = write_variant(cand, "bad", data)
     code, out = run_tool("tools/build_cv.py", cand, v)
     assert code != 0 and "REFUSED" in out
+
+
+# ------------------------------------- issue #10: work-permit topics, not phrases
+ISSUE10_SLIPPED = [
+    "PMO Analyst holding a UAE Golden Visa.",
+    "PMO Analyst with indefinite leave to remain in the UK.",
+    "PMO Analyst. Holds settled status in the UK and needs no permit.",
+    "PMO Analyst. Will never need visa sponsorship in the US.",
+]
+ISSUE10_ALREADY_REFUSED = [
+    "PMO Analyst with the right to work worldwide.",
+    "PMO Analyst holding an EU passport.",
+    "PMO Analyst. Green card holder.",
+    "PMO Analyst, authorised to work in the UK.",
+]
+OTHER_TOPICS = [
+    "UK citizen based in Dubai.",
+    "Nationality: British.",
+    "UAE resident with a residence permit.",
+    "Holds UAE residency.",
+    "Dubai-based on a family visa: no sponsorship required in the US either.",  # note + an extension
+]
+
+
+@pytest.mark.parametrize("text", ISSUE10_SLIPPED + ISSUE10_ALREADY_REFUSED + OTHER_TOPICS)
+def test_any_work_permit_topic_in_summary_is_refused(profile, text):
+    with pytest.raises(FactError, match="work-authorisation"):
+        build_cv.validate(profile, {"title": "PMO Analyst", "summary": text})
+
+
+@pytest.mark.parametrize("text", ISSUE10_SLIPPED)
+def test_work_permit_topic_refused_in_every_free_text_field(profile, text):
+    with pytest.raises(FactError, match="work-authorisation"):
+        build_cv.check_claims(profile, text, "Title line")
+    with pytest.raises(FactError, match="work-authorisation"):
+        build_cv.validate(profile, {"title": "PMO Analyst", "own_lines": {"tagline": text}})
+    with pytest.raises(FactError, match="work-authorisation"):
+        build_cv.validate(profile, {"title": "PMO Analyst", "experience": [{"employer": NW, "bullets": [
+            {"from": 2, "text": "Prepared governance packs for steering committees. " + text}]}]})
+
+
+@pytest.mark.parametrize("text", ISSUE10_SLIPPED)
+def test_work_permit_sentence_passes_once_approved_word_for_word(profile, text):
+    profile["approved_lines"] = [text.split(". ")[-1]]
+    build_cv.validate(profile, {"title": "PMO Analyst", "summary": text})
+
+
+@pytest.mark.parametrize("text", [
+    "Dubai-based on a family visa, no sponsorship required, available immediately.",
+    "Dubai-based on a family visa: no sponsorship required.",
+    "PMO professional. Dubai-based on a family visa, no sponsorship required.",
+])
+def test_profile_note_wording_still_passes(profile, text):
+    build_cv.validate(profile, {"title": "PMO Analyst", "summary": text})
+
+
+@pytest.mark.parametrize("name", ["example_variant", "neutral"])
+def test_sample_variants_with_own_wording_still_build(cand, name):
+    v = cand / "cv" / "variants" / f"{name}.yaml"
+    assert "Dubai-based on a family visa, no sponsorship" in v.read_text(encoding="utf-8")
+    code, out = run_tool("tools/build_cv.py", cand, v)
+    assert code == 0 and "REFUSED" not in out, out
+
+
+def test_ordinary_pmo_wording_is_not_mistaken_for_a_permit_claim(profile):
+    build_cv.validate(profile, {"title": "PMO Analyst", "summary":
+                                "Reports to the executive sponsor and international steering committees."})

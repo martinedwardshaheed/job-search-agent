@@ -120,10 +120,46 @@ FILLER = {"in", "as", "a", "an", "the", "of", "for"}
 # Work-authorisation claims. These can't be checked word by word, so free text
 # may only carry one when it is the profile's own wording (work_authorization
 # notes) or a line the candidate approved word for word (approved_lines).
+# This is a TOPIC list, not a phrase list: any sentence that so much as mentions
+# a visa, permit, sponsorship, residency, leave to remain, settled status,
+# citizenship, nationality or passport is refused unless it is that wording.
 AUTH_CLAIM = re.compile(
-    r"right to work|authori[sz]ed to work|authori[sz]ation to work|eligib(?:le|ility) to work|"
-    r"work permit|citizen(?:ship)?\b|green card|permanent resident|unrestricted|worldwide|"
-    r"work anywhere|any country|no visa (?:needed|required)|visa[- ]free", re.IGNORECASE)
+    r"\bvisas?\b|\bpermits?\b|\bsponsorship\b|\bvisa[- ]sponsor|\bresiden(?:cy|ce|t|ts|tial status)\b|"
+    r"\bleave to (?:remain|enter)\b|\bsettled status\b|\bpre-?settled\b|\bILR\b|"
+    r"\bcitizens?(?:hip)?\b|\bnationality\b|\bnaturali[sz]ed\b|\bpassports?\b|\bgreen card\b|"
+    r"\bimmigration\b|\bwork authori[sz]ation\b|"
+    r"right to (?:work|live|reside)|authori[sz]ed to work|authori[sz]ation to work|"
+    r"eligib(?:le|ility) to work|entitled to work|\bunrestricted\b|\bworldwide\b|"
+    r"work anywhere|any country", re.IGNORECASE)
+# Where a sentence may be split around the profile's own wording, so that
+# "Dubai-based on a family visa, no sponsorship required, available immediately."
+# passes on the note "Dubai-based on a family visa: no sponsorship required"
+# while "... no sponsorship required in the US" does not.
+_CLAUSE_START = r"(?:^|[,;:(]\s*|\s[-–—]\s*|\s[|•·]\s*)"
+_CLAUSE_END = r"(?=\s*(?:[,;:)]|\s[-–—]|\s[|•·]|$))"
+
+
+def _wording_pattern(text):
+    """A regex for `text` as a whole clause, tolerant of punctuation between words."""
+    words = re.findall(r"\w+", norm(text))
+    if not words:
+        return None
+    return re.compile(_CLAUSE_START + r"[\W_]*".join(map(re.escape, words)) + r"[.!?]?" + _CLAUSE_END,
+                      re.IGNORECASE)
+
+
+def _auth_sentence_ok(sent, own):
+    """True if every work-authorisation mention in `sent` sits inside one of the
+    profile's own wordings (`own`), used as a whole clause."""
+    core = sent.strip().rstrip(".;!? ")
+    if norm(core) in {norm(o).rstrip(".;!? ") for o in own}:
+        return True
+    rest = core
+    for o in own:
+        pat = _wording_pattern(o)
+        if pat:
+            rest = pat.sub(" | ", rest)
+    return not AUTH_CLAIM.search(rest)
 
 
 def allowed_titles(profile):
@@ -208,7 +244,7 @@ def check_claims(profile, text, where):
         own |= {norm(x) for x in profile.get("approved_lines") or []}
         sentences = [norm(s) for s in re.split(r"(?<=[.;!?])\s+|\s+[|•]\s+", text) if s.strip()]
         for sent in sentences:
-            if AUTH_CLAIM.search(sent) and sent.rstrip(".;!? ") not in {o.rstrip(".;!? ") for o in own}:
+            if AUTH_CLAIM.search(sent) and not _auth_sentence_ok(sent, own):
                 raise FactError(
                     f"{where} makes a work-authorisation claim that is not the profile's wording: {sent!r}. "
                     "Use the work_authorization note as written, or have the candidate approve the exact "
