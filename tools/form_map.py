@@ -13,15 +13,19 @@ salary figure, gap answer or approved line from candidate/profile.yaml.
 A map is a guide, never a script: the agent still reads every new page whole
 and fills each field itself. When the page differs from the map, the page wins.
 
-Exit codes: 0 ok, 1 check failed, 3 no map for this site (path).
+`path` runs the same check before it hands out a map: a map that fails is
+reported UNUSABLE and must not be read.
+
+Exit codes: 0 ok, 1 check failed / map unusable, 3 no map for this site (path).
 """
 import argparse
+import datetime as dt
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import load_yaml  # noqa: E402
+from common import load_yaml, yaml  # noqa: E402
 from tracker import canonical_url  # noqa: E402
 
 TOP_KEYS = {"host", "platform", "last_verified", "steps", "notes"}
@@ -96,18 +100,38 @@ def schema_problems(m):
     return probs
 
 
+def valid_date(value):
+    if isinstance(value, dt.date):
+        return True
+    try:
+        return bool(ISO_DATE.match(str(value))) and bool(dt.date.fromisoformat(str(value)))
+    except ValueError:
+        return False
+
+
 def check(candidate, path):
-    m = load_yaml(path)
+    """Problems with the map file at `path`: schema, host, and personal data."""
+    path = Path(path)
+    try:
+        m = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        return [f"can't read the map ({type(e).__name__}): rewrite it from the live form"]
     probs = schema_problems(m)
+    if not isinstance(m, dict):
+        return probs
+    if m.get("host") != path.stem:
+        probs.append(f"'host' must be {path.stem!r}, the site this file is for")
+    if not valid_date(m.get("last_verified")):
+        probs.append("'last_verified' must be a date, YYYY-MM-DD")
     profile_file = Path(candidate) / "profile.yaml"
     secrets = private_values(load_yaml(profile_file)) if profile_file.exists() else []
     for where, text in strings(m):
-        if where == "map.last_verified" or ISO_DATE.match(text):
-            continue
+        # Only a validated verification date may look like a long number.
+        dated = where == "map.last_verified" and valid_date(m.get("last_verified"))
         if EMAIL.search(text):
             probs.append(f"{where}: an email address")
-        if DIGITS.search(text):
-            probs.append(f"{where}: a long number (phone, ID or figure?)")
+        if DIGITS.search(text) and not dated:
+            probs.append(f"{where}: a long number (phone, ID, date or figure?)")
         low = text.casefold()
         for v in secrets:
             if re.search(rf"(?<!\w){re.escape(v.casefold())}(?!\w)", low):
@@ -121,6 +145,15 @@ def cmd_path(a):
     if not path.exists():
         print(f"no map: {path} (read every page as new; write the map after the confirmation)")
         return 3
+    # Re-check on every read: a run interrupted between writing and checking, or a
+    # profile that changed since, must never hand out a map that fails the check.
+    probs = check(a.candidate, path)
+    if probs:
+        print(f"UNUSABLE: {path} fails the check. Don't read it: read every page as new, "
+              "then rewrite the map and run check.")
+        for p in probs:
+            print(f"  - {p}")
+        return 1
     m = load_yaml(path)
     print(f"{path} (last verified {m.get('last_verified', '?')}, {len(m.get('steps') or [])} pages). "
           "A guide only: read each new page whole; the page wins.")

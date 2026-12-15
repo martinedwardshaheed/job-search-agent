@@ -1,4 +1,5 @@
 """Saved postings (tools/postings.py) and per-site form maps (tools/form_map.py)."""
+import pytest
 import yaml
 
 from conftest import run_tool
@@ -118,3 +119,88 @@ def test_map_refuses_answers_and_personal_data(cand, profile):
         code, out = run_tool(F, "check", cand, write_map(cand, m))
         assert code == 1, (i, out)
         assert "FAILED" in out
+
+
+# --- Review of PR #17 -------------------------------------------------------
+
+def save_req(cand, tmp_path, req, text):
+    f = tmp_path / f"{req}.txt"
+    f.write_text(text, encoding="utf-8")
+    return run_tool(P, "save", cand, "--company", "Fabrikam", "--role_title", "Programme Coordinator",
+                    "--job_url", "https://careers.example.com/apply", "--application_id", req, "--file", f)
+
+
+def lookup(cand, req=None):
+    args = [P, "path", cand, "--company", "Fabrikam", "--role_title", "Programme Coordinator",
+            "--job_url", "https://careers.example.com/apply"]
+    return run_tool(*args, *(["--application_id", req] if req else []))
+
+
+def test_requisitions_sharing_a_generic_url_keep_their_own_postings(cand, tmp_path):
+    texts = {r: f"{r} requirements.\n" + POSTING for r in ("REQ-A", "REQ-B", "REQ-C")}
+    for r, t in texts.items():
+        code, out = save_req(cand, tmp_path, r, t)
+        assert code == 0 and out.startswith("saved:"), out
+    for r, t in texts.items():
+        code, out = lookup(cand, r)
+        assert code == 0, out
+        path = out.split(" (saved")[0]
+        doc = open(path, encoding="utf-8").read()
+        assert t.strip() in doc, r
+    # Without an ID the lookup can't choose: it says so instead of guessing.
+    code, out = lookup(cand)
+    assert code == 4 and "AMBIGUOUS" in out and all(r in out for r in texts), out
+
+
+def test_lookup_by_id_finds_a_copy_the_scout_saved_without_one(cand, tmp_path):
+    f = tmp_path / "p.txt"
+    f.write_text(POSTING, encoding="utf-8")
+    run_tool(P, "save", cand, "--company", "Fabrikam", "--role_title", "Programme Coordinator",
+             "--job_url", "https://careers.example.com/apply", "--file", f)
+    code, out = lookup(cand, "REQ-A")
+    assert code == 0 and "without a requisition ID" in out, out
+    # One requisition saved with an ID is found without one too.
+    code, out = lookup(cand)
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("value", ["alex.sample@example.com", "Alex Sample Rivera",
+                                   "+971 50 000 0000", "2026-02-30", "last week", ""])
+def test_last_verified_must_be_a_real_date(cand, value):
+    m = clean_map()
+    m["last_verified"] = value
+    code, out = run_tool(F, "check", cand, write_map(cand, m))
+    assert code == 1 and "FAILED" in out, out
+
+
+def test_a_known_date_of_birth_is_refused_anywhere(cand, profile):
+    profile["private"]["date_of_birth"] = "1990-02-03"
+    (cand / "profile.yaml").write_text(yaml.safe_dump(profile, allow_unicode=True), encoding="utf-8")
+    m = clean_map()
+    m["notes"] = ["1990-02-03"]
+    code, out = run_tool(F, "check", cand, write_map(cand, m))
+    assert code == 1, out
+
+
+def test_map_host_must_match_its_file(cand):
+    m = clean_map()
+    m["host"] = "other.example.com"
+    code, out = run_tool(F, "check", cand, write_map(cand, m))
+    assert code == 1 and "host" in out, out
+
+
+@pytest.mark.parametrize("spoil", ["email", "malformed", "empty"])
+def test_path_never_hands_out_a_map_that_fails_the_check(cand, spoil):
+    """E.g. a run interrupted after writing a map and before checking it."""
+    path = write_map(cand, clean_map())
+    if spoil == "email":
+        m = clean_map()
+        m["notes"] = ["alex.sample@example.com"]
+        write_map(cand, m)
+    elif spoil == "malformed":
+        path.write_text("host: careers.example.com\nsteps:\n  - page: [unclosed\n", encoding="utf-8")
+    else:
+        path.write_text("", encoding="utf-8")
+    code, out = run_tool(F, "path", cand, "--url", URL)
+    assert code == 1 and "UNUSABLE" in out and "read every page as new" in out, out
+    assert "alex.sample@example.com" not in out

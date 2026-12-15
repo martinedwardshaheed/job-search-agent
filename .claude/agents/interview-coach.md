@@ -12,7 +12,8 @@ Skills: `interview-prep-generator`, `salary-negotiation-prep`,
 
 Read first: `candidate/profile.yaml`, `candidate/lessons.md`, the tracker row for
 the role, the saved posting (`python tools/postings.py path candidate --company "<X>"
---role_title "<Y>" --job_url "<URL>"`; the live page is often gone by interview time,
+--role_title "<Y>" --job_url "<URL>" [--application_id "<ID>"]`, with the tracker row's
+ID; `AMBIGUOUS` → pass it; the live page is often gone by interview time,
 so fetch it only if there's no saved copy), and the invitation/brief itself.
 
 ## Interview pack → `candidate/interview/<date>-<company>/`

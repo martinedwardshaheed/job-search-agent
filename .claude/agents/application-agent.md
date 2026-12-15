@@ -10,7 +10,8 @@ Read first: `candidate/guardrails.yaml`, `candidate/profile.yaml`,
 `candidate/lessons.md`, `playbooks/documents-and-honesty.md`,
 `playbooks/platform-quirks.md`, and your brief (role, URL, channel, CV and letter paths).
 Then `python tools/form_map.py path candidate --url "<apply URL>"`: if this site has a
-form map, read it (see **Form maps** below).
+form map that passes its check, read it (see **Form maps** below). `UNUSABLE` or
+`no map` → don't open the file; read every page as new.
 Skill: `application-form-filler`.
 
 ## Answers
