@@ -1,0 +1,45 @@
+# The initial CV audit (onboarding step 6). FICTIONAL example values.
+# Write it as candidate/cv/audit.yaml after the targets are confirmed, then run:
+#   python tools/cv_audit.py scan  candidate <the CV>     (what the file itself shows)
+#   python tools/cv_audit.py check candidate cv/audit.yaml
+# Show the candidate the printout, highest priority first, and ask the questions.
+cv: inputs/Alex_Rivera_CV.docx        # the CV they gave you, relative to candidate/
+roles: ["PMO Analyst"]                # their confirmed target roles (targets.yaml)
+markets: [gulf]                       # their confirmed markets
+layout: own                           # template (clean template) | own (their Word layout)
+
+findings:
+  # area: positioning | clarity | relevance | evidence | dates | structure | formatting
+  # type: fact (only the candidate can confirm it: ask) | editorial (a recommendation)
+  # priority: high | medium | low      decision: open | accepted | declined | unresolved
+  - id: F1
+    area: evidence
+    section: "Experience - Contoso Services"
+    quote: "Maintained the RAID log"           # optional, word for word from the CV
+    type: fact
+    priority: high
+    finding: "No scope or result: the bullet doesn't say how many projects or what changed."
+    proposed_change: "Add the number of projects tracked, once the candidate confirms it."
+    rationale: "PMO postings ask for scale; a confirmed figure shows it."
+    needs_from_candidate: "How many projects did the RAID log cover? Only a number you can stand behind."
+    observed: [bullets_without_figures]        # ids from `scan` this finding answers
+    decision: open
+    answer: ""                                 # the candidate's words, when they answer
+  - id: F2
+    area: formatting
+    section: "Header"
+    type: editorial
+    priority: medium
+    finding: "The email and phone are only in the page header."
+    proposed_change: "Move the contact line into the body, under the name."
+    rationale: "Some parsers ignore headers; the body is read by all of them we know of."
+    observed: [docx_header_footer]
+    decision: open
+
+no_issues:                                     # an area with no finding says why
+  dates: "Every role has month and year; no gaps or overlaps."
+
+layout_review:                                 # required for layout: own
+  - risk: docx_header_footer
+    tradeoff: "Keeps their design; contact details may be dropped by some parsers."
+    recommendation: "Keep the layout, repeat the contact line in the body."

@@ -21,18 +21,19 @@ no assessment is ever taken for you, no CAPTCHA is solved for you, and nothing i
 ## Contents
 
 1. [What it does](#what-it-does)
-2. [Setup (step by step)](#setup)
-3. [First run: onboarding](#first-run-onboarding)
-4. [Daily use](#daily-use)
-5. [Keeping costs down](#keeping-costs-down)
-6. [Guardrails: how much the agent does on its own](#guardrails)
-7. [Browser options](#browser-options)
-8. [Markets](#markets)
-9. [Privacy and safety](#privacy-and-safety)
-10. [Repository map](#repository-map)
-11. [Troubleshooting](#troubleshooting)
-12. [Using OpenAI Codex instead of Claude Code](#using-openai-codex-instead-of-claude-code)
-13. [Credits and licence](#credits-and-licence)
+2. [Start here (no technical background needed)](#start-here)
+3. [Setup (step by step)](#setup)
+4. [First run: onboarding](#first-run-onboarding)
+5. [Daily use](#daily-use)
+6. [Keeping costs down](#keeping-costs-down)
+7. [Guardrails: how much the agent does on its own](#guardrails)
+8. [Browser options](#browser-options)
+9. [Markets](#markets)
+10. [Privacy and safety](#privacy-and-safety)
+11. [Repository map](#repository-map)
+12. [Troubleshooting](#troubleshooting)
+13. [Using OpenAI Codex instead of Claude Code](#using-openai-codex-instead-of-claude-code)
+14. [Credits and licence](#credits-and-licence)
 
 ---
 
@@ -40,7 +41,7 @@ no assessment is ever taken for you, no CAPTCHA is solved for you, and nothing i
 
 | Command | What happens |
 |---|---|
-| `/onboard` | Interviews you, turns your CV into a verified profile, sets your targets, markets and guardrails, connects email/LinkedIn the way you choose, builds your neutral CV. |
+| `/onboard` | Interviews you, turns your CV into a verified profile, sets your targets, markets and guardrails, connects email/LinkedIn the way you choose, audits your current CV against the roles you want, then builds your neutral CV. |
 | `/job-search` | **One orchestrated cycle:** inbox → sweep & score → shortlist → tailored CV + letter → apply → outreach → follow-ups → tracker + report. It stops wherever your guardrails say to ask. |
 | `/loop /job-search` | Keeps the search moving through the day at its own pace; resumes after your approvals. |
 | `/today` | Your personal briefing: deadlines from your inbox first, then what *you* need to do, then a study block aimed at the gaps that actually cost you roles. |
@@ -51,10 +52,125 @@ no assessment is ever taken for you, no CAPTCHA is solved for you, and nothing i
 | `/new-market <id>` | Researches and adds a new market (e.g. `europe-de`, `gulf-sa`, `canada`). |
 | `/guardrails` | Shows or changes what the agents may do without asking. |
 
+### Recent changes you'll notice
+
+- **Your current CV is audited at onboarding.** Before your neutral CV is built,
+  you get prioritised recommendations (positioning, clarity, relevance, evidence,
+  dates, structure, formatting), each tied to a section of your CV. Questions only
+  you can answer are kept apart from editorial advice. A missing figure is asked
+  for, never invented. If you keep your own Word layout, you're shown which parts
+  some systems may misread, and the tradeoff. No promises about "every ATS".
+- **Every CV sentence cites your facts.** A summary sentence or re-worded bullet
+  that adds anything your profile doesn't say isn't built until you confirm that
+  exact wording.
+- **It keeps itself up to date**, and catches you up on anything new that needs
+  you ([Staying up to date](#staying-up-to-date)).
+- **Each specialist uses the right model**: the strongest for your CV and answers,
+  a lighter one for searching and reports ([Keep the default model](#keep-the-default-model)).
+- **Nothing is sent to an employer without a current fit check.** Before the agents
+  upload your CV, type into a form or submit, the CV must have passed its check
+  against that exact job posting and still be the same file. If the CV, the
+  posting or your profile changed since, the application stops until it's checked
+  again. This holds even if you already approved the application.
+
 Behind the commands are eight specialist agents (`.claude/agents/`): **job-scout**,
 **cv-tailor**, **application-agent**, **outreach-agent**, **pipeline-analyst**,
 **career-coach**, **interview-coach**, **market-researcher**. How they fit together:
 [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md).
+
+---
+
+## Start here
+
+**New to terminals and AI coding tools? Read this first.** You don't need to code.
+You'll copy a few lines, press Enter, and then talk to the agents in plain words.
+
+**What you need:** a Windows or Mac computer, about 45 minutes, and a paid
+[Claude](https://claude.ai) plan (or an API key). Prefer ChatGPT? The same agents
+run in OpenAI Codex with a ChatGPT plan: see
+[Using OpenAI Codex](#using-openai-codex-instead-of-claude-code).
+
+### Where you type things
+
+There are only two places, and the first characters tell you which:
+
+| The line starts with… | Type it in… |
+|---|---|
+| `python`, `git`, `npx`, `claude`, `cd`, `irm`, `curl` | **the terminal** (see below) |
+| `/` (e.g. `/onboard`, `/today`) | **Claude Code's chat**, after you've started `claude` |
+| `$` (e.g. `$onboard`) | **Codex's chat** |
+| plain words ("approve 1,3", "make the summary shorter") | the chat |
+
+**Pick one way to open a terminal**, and use the same one every time:
+
+- **Windows: PowerShell (recommended).** Start menu → type **PowerShell** → open
+  *Windows PowerShell*. Every command in this README works here.
+- **Windows: Command Prompt (cmd).** Most commands work, but the Claude Code
+  installer line is PowerShell-only: type `powershell`, press Enter, then paste it.
+- **Mac: Terminal.** Press ⌘+Space → type **Terminal** → Enter. Use `python3`
+  wherever this README says `python`.
+- **VS Code (easiest if you prefer a window to a black box).** Install
+  [VS Code](https://code.visualstudio.com/), then after step 2 below use
+  **File → Open Folder…** → choose `job-search-agent` → **Yes, I trust the authors**.
+  Open a terminal with **Terminal → New Terminal**: it's already in the right
+  folder, and every command here works in it. Run `claude` there (or install the
+  *Claude Code* extension from the Extensions panel). For Codex, install OpenAI's
+  *Codex* extension.
+
+**Tips that avoid most problems**
+- Paste **one block at a time**, press **Enter**, and wait until the terminal shows
+  its prompt again before the next one.
+- Always run commands **inside the `job-search-agent` folder**. In a new terminal,
+  type `cd job-search-agent` first (VS Code's terminal already is).
+- After installing Python, Node.js or Claude Code, **close and reopen the
+  terminal** so it finds the new program.
+
+### Keep the default model
+
+When Claude Code or Codex asks which model to use, or you see `/model`, **keep the
+default (recommended) option**. You never need to type `/model`: each specialist
+already picks the right model for its task.
+
+| Specialist | Claude Code | Codex |
+|---|---|---|
+| cv-tailor, application-agent, outreach-agent, interview-coach (your CV, your answers, your messages) | `opus`, the strongest | your default model, reasoning effort **high** |
+| job-scout, pipeline-analyst, career-coach, market-researcher (searching, counting, planning) | `sonnet`, lighter and cheaper | your default model, reasoning effort **medium** |
+
+`opus` and `sonnet` always mean the newest model of that kind, so a new release is
+used without any change here. The main session (the one you type to) keeps the
+model you started with. If Claude Code says a model isn't available on your plan,
+report it ([Reporting a problem](#reporting-a-problem)).
+
+### Staying up to date
+
+This project changes often. You don't need to do anything: at the start of each
+session the agent runs `python tools/update.py start candidate`, which moves your
+copy to the newest version and tells you in a few lines what changed. If a change
+needs something from you (for example the CV audit, for someone who onboarded before
+it existed), it lists that as a **catch-up step** and goes through it with you before
+the day's work. Say "later" and it asks again in a week.
+
+- It only ever moves forward cleanly: your `candidate/` folder is never touched, and
+  if you edited the project's own files, it skips the update rather than overwrite them.
+- It waits while an application is half-submitted.
+- To choose: `/guardrails` → "ask before updating" or "stop updating yourself"
+  (setting `updates: auto | ask | off` in `candidate/guardrails.yaml`).
+- To undo the last update: `python tools/update.py rollback candidate`. Updates
+  then wait until you run `python tools/update.py apply candidate`.
+- If you downloaded a ZIP instead of using `git clone`, it can't update itself:
+  download the newest ZIP, or clone it as in [Setup](#2-download-this-repository).
+
+### Permission prompts
+
+Claude Code asks before it runs a command. A few routine ones (the self-test, CV
+build and verification, the tracker and the guardrail `check`) are allowed by this
+project; the rest ask first, including other checks. Read each prompt: approving a
+check is fine. Three prompts are **your yes**, so answer them yourself
+every time and **never** choose "don't ask again" for them:
+`policy.py approve` (an application or message), `claims.py approve` (a CV
+sentence) and `policy.py halt` (stopping for the day).
+
+Then follow **Setup** below, step by step.
 
 ---
 
@@ -131,6 +247,7 @@ claude
 ```
 
 - When asked whether to trust this folder, say **yes**.
+- When asked to pick a model, keep the **default** ([why](#keep-the-default-model)).
 - When asked to approve the **project MCP server "playwright"** (from `.mcp.json`),
   approve it. That's the browser the agents use by default. If you missed the prompt:
   `claude mcp add playwright -- npx -y @playwright/mcp@0.0.87`
@@ -207,8 +324,17 @@ it doesn't assume.
    [Browser options](#browser-options)), and how they read your email and use
    LinkedIn (browser, connector/MCP, or not at all). You do every login yourself.
 6. **Guardrails:** how much the agents may do without asking (next section).
-7. **Your CV engine:** a clean generated template, or your own Word design. Then
-   your employer-neutral CV is built and you approve it.
+7. **Your CV audit:** before anything is built, your CV is reviewed against the roles
+   and markets you chose: positioning, clarity, relevance, evidence, dates, structure
+   and formatting (including what makes some systems misread the file). You get
+   prioritised recommendations, each with the section it's about and why, kept apart
+   from the facts only you can confirm. A missing figure is asked, never made up.
+   Nobody can promise a layout works with every applicant-tracking system, so the
+   audit doesn't.
+8. **Your CV engine:** a clean generated template, or your own Word design (with the
+   tradeoffs of keeping it). Then your employer-neutral CV is built and you approve it,
+   with the audit and any open questions in front of you. What you accepted, and what
+   stays unresolved, is kept for later tailoring.
 
 Everything personal is written to `candidate/`, which is **never committed to git**.
 
@@ -297,10 +423,11 @@ of your CVs, answers or applications**.
   or a recruiter's email open, pasting it is cheaper than an agent finding it.
 
 **Savings that can cost quality (not recommended)**
-- A cheaper model for the whole session (`/model` in Claude Code, `-m`/`/model` in
-  Codex) also runs the agents that tailor your CV and answer screening questions. If
-  you try it, keep it to sweeps and reports, and switch back before documents and
-  applications.
+- Changing the specialists' models. They already use a lighter model where it costs
+  nothing in quality (searching, counting, planning) and the strongest where it
+  matters (your CV, answers and messages). In Codex, a cheaper model for the whole
+  session (`-m`/`/model`) would also run the agents that tailor your CV and answer
+  screening questions.
 - Skipping the inbox check, the review-page check or the follow-up step. These
   exist because expired invitations and wrong uploads cost more than any token.
 
@@ -474,7 +601,7 @@ markets/                  market packs + _TEMPLATE.md
 playbooks/                proven methods: screening, platform quirks, documents,
                           outreach, pipeline maths, assessments & interviews
 templates/                blank profile, guardrails, targets, tracker, lessons, CV settings
-tools/                    build_cv · claims · docx_to_pdf · verify_cv · fit_report · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget
+tools/                    build_cv · claims · cv_audit · docx_to_pdf · verify_cv · fit_report · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget · update
 tools/bench/              mock application site and token benchmarks (docs/BENCHMARKS.md)
 examples/sample-candidate a FICTIONAL candidate for testing and as a worked example
 docs/ORCHESTRATION.md     how the pipeline, gates and loops fit together
@@ -488,6 +615,9 @@ candidate/                YOUR data, created by /onboard, never committed
 
 | Symptom | Fix |
 |---|---|
+| `'python' is not recognized` (Windows) or `command not found: python` (Mac) | Windows: reinstall Python with **"Add Python to PATH"** ticked, then reopen the terminal. Mac: use `python3`. |
+| `'claude' is not recognized` / `command not found: claude` right after installing | Close the terminal and open a new one (VS Code: close and reopen VS Code). |
+| PowerShell: `npx … cannot be loaded because running scripts is disabled` | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, answer **Y**, and try again. Or use `npx.cmd` instead of `npx`. |
 | `selftest` says ResumeSkills missing | Run `npx -y skills install --agent claude-code` **inside** the repo folder. |
 | Agents say the browser tools don't exist | `/mcp` in Claude Code → approve/enable `playwright`; restart Claude Code. |
 | **Windows:** the browser server fails to start | Native Windows sometimes can't run `npx` directly as a server. Run `python tools/browser_setup.py set playwright-profile`: on Windows it registers the server as `cmd /c npx …`, which works. Then restart Claude Code. |
@@ -500,6 +630,10 @@ candidate/                YOUR data, created by /onboard, never committed
 | Own-layout CV PDF loses its design | Install LibreOffice; `docx_to_pdf.py` uses it automatically for own-layout CVs. |
 | Arabic (or other non-Latin) CV won't convert | Install LibreOffice. The built-in PDF fonts can't draw those scripts, so the converter stops rather than produce empty boxes. |
 | `tracker.py stats` warns about rows with no `furthest_status` | Your tracker predates that column. Run `python tools/tracker.py backfill candidate` to recover each row's furthest stage from the automatic backups. |
+| An application stops with `BLOCK: … fit check is not a current FITS` or `wrong CV` | Working as intended: the CV, the job posting or your profile changed after the CV was checked against the posting, or a different CV file was attached. Ask the agent to check that CV again (`cv-tailor` re-runs `fit_report.py check`). If the verdict is `ASK`, `REVISE CV` or `DO NOT APPLY`, it tells you why. No approval overrides it. |
+| Onboarding's CV audit says `INVALID` | The agent's audit broke a rule (e.g. an invented figure, a missing area, a claim about "every ATS"). The message names it; the agent fixes the audit before you see it. |
+| The session starts with `UPDATE SKIPPED` | Your copy has your own edits to the project's files (not `candidate/`), so it didn't overwrite them. Everything still works on the current version. To get updates again, undo those edits (`git status` shows them) or ask whoever made them. |
+| A catch-up step you don't want today | Say "later": it's snoozed for a week (`python tools/update.py snooze candidate <id>`). |
 | `build_cv.py` says `REFUSED` | Working as intended: a title, bullet or number isn't in `profile.yaml`. Add the verified fact to the profile (with the candidate) or change the variant. |
 
 ### Reporting a problem
@@ -558,7 +692,8 @@ python tools/selftest.py --runtime codex     # never needs the Claude CLI
    and `browser.yaml`. The Playwright server is only required in the Playwright modes.
 3. Document skills (Word/PDF/PowerPoint/Excel): enable Codex's built-in document
    plugins, or add the `anthropics/skills` marketplace in Codex's plugin settings.
-4. Start onboarding: type **`$onboard`** (or just ask "onboard me").
+4. Keep Codex's **default model** ([why](#keep-the-default-model)).
+5. Start onboarding: type **`$onboard`** (or just ask "onboard me").
 
 **What's different in Codex:**
 
@@ -592,9 +727,11 @@ than proof of consent.
 python -m pip install -r tools/requirements-dev.txt
 python -m pytest
 ```
-They cover the CV fact checks, the CV verifier, the tracker maths and submission
-reservations, the guardrail policy check, the browser setup (Claude Code and Codex)
-and the Codex sync. GitHub runs them automatically on every push and pull
+They cover the CV fact checks and claim evidence, the CV verifier, the fit check and
+its enforcement at the application boundary (on a local mock application site), the
+onboarding CV audit (on fictional CVs with known problems and a clean one), the
+tracker maths and submission reservations, the guardrail policy check, the browser
+setup (Claude Code and Codex) and the Codex sync. GitHub runs them automatically on every push and pull
 request, on Linux and Windows.
 
 ---

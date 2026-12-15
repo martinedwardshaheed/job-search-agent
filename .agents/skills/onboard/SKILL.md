@@ -150,19 +150,36 @@ Then go through, and let them change any of:
 - `email.who_sends`: they send (agent drafts) or the agent sends
 - `pauses`: holidays, travel, offer-decision periods (suggest the market's holidays)
 - `custom_rules`: "Any rule of your own the agents must always follow?"
+- `updates`: auto (recommended: newest version at each session start), ask, or off
 
 Read back the final guardrails in plain language and get an explicit "yes".
 Remind them the non-negotiable rules apply in every mode (CLAUDE.md).
 
-## Step 6 — CV engine and neutral CV
-1. Ask: **clean template** (generated from the profile, ATS-safe) or **their own
-   layout** (their Word CV as the template; only text changes)? Record it in
-   `candidate/cv/settings.yaml`. For `own`, they must provide a .docx; check that
-   `tools/build_cv.py` can map its sections (`--inspect`) and agree the mapping.
-2. Build the **employer-neutral CV** (variant `neutral`) with `cv-tailor`, convert,
-   verify, and show it. Iterate until they approve. This is the CV for job-board
-   profiles and Easy Apply.
-3. Job-board hygiene: ask which boards hold an old CV of theirs. Old CVs often
+## Step 6 — CV audit, CV engine and neutral CV
+1. **Audit their CV** against the confirmed roles and markets (Step 2), before
+   anything is built. `python tools/cv_audit.py scan candidate <their CV>` lists what
+   the file itself shows (sections, dates, contact details, bullets with no figure,
+   layout features some parsers read badly). Write `candidate/cv/audit.yaml`
+   (format: `templates/cv-audit.template.yaml`): findings on positioning, clarity,
+   relevance, evidence, dates, structure and formatting, each with the CV section,
+   `fact` (only they can confirm it: a question) or `editorial` (a recommendation),
+   priority, proposed change and why. A missing metric is a question, never a
+   number you supply. Run `python tools/cv_audit.py check candidate cv/audit.yaml`
+   until it isn't `INVALID`, then show them its printout and ask the questions.
+   Answers that are facts go into `profile.yaml` in their words. Record each
+   `decision`; `check` says `READY` when none is open.
+2. Ask: **clean template** (generated from the profile) or **their own layout**
+   (their Word CV as the template; only text changes)? Set `layout` in the audit:
+   for `own`, its `layout_review` gives each observed parsing risk, the tradeoff and
+   your recommendation. Never claim any layout works with every ATS. Record the
+   choice in `candidate/cv/settings.yaml`. For `own`, they must provide a .docx;
+   check that `tools/build_cv.py` can map its sections (`--inspect`) and agree the mapping.
+3. Build the **employer-neutral CV** (variant `neutral`) with `cv-tailor`, applying
+   the accepted changes, convert, verify, and show it next to the audit and anything
+   still unresolved. Iterate until they approve. This is the CV for job-board
+   profiles and Easy Apply. Write the `CARRY FORWARD` lines that `check` prints
+   (accepted changes, unresolved limitations) to `candidate/lessons.md` for tailoring.
+4. Job-board hygiene: ask which boards hold an old CV of theirs. Old CVs often
    still say "present" for a job they've left. Offer to update them (a
    `profile_edit` action, so follow the guardrails).
 

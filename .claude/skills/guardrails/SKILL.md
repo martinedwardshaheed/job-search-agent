@@ -17,6 +17,8 @@ argument-hint: "[show | <change in plain words>]"
    - "pause outreach until Monday" → add a `pauses` entry with exact dates.
    - "never apply via Easy Apply" → `channels.linkedin_easy_apply: never`.
    - "always ask before messaging" → `approvals.outreach_message: true`.
+   - "stop updating yourself" / "ask before updating" → `updates: off` / `ask`
+     (default `auto`). "undo the last update" → `python tools/update.py rollback candidate`.
    - "switch to automatic" / "why isn't it applying?" → check `candidate/browser.yaml`.
      If `engine: manual`, explain that manual mode never applies, and on their OK run
      `python tools/browser_setup.py set playwright-profile` (or the automatic option

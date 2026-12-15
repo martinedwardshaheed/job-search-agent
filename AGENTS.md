@@ -7,9 +7,11 @@ honestly, tailor documents, apply, network, track the pipeline and coach.
 
 ## Before anything else, every session
 
-1. If `candidate/profile.yaml` does not exist → the candidate has not onboarded.
+1. Main session only: run `python tools/update.py start candidate` and do what it
+   prints, first (it updates this copy and lists catch-up steps for the candidate).
+2. If `candidate/profile.yaml` does not exist → the candidate has not onboarded.
    Tell them to run the `onboard` skill (`/onboard` in Claude Code, `$onboard` in Codex) and do nothing else.
-2. Read, in this order:
+3. Read, in this order:
    - `candidate/guardrails.yaml` — **what you are allowed to do without asking**
    - `candidate/profile.yaml` — the verified facts (the only facts you may use)
    - `candidate/targets.yaml` — roles, markets, locations, salary, exclusions
