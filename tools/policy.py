@@ -34,8 +34,14 @@ Fit clearance (issue #19). An application write is BLOCKed, whatever was approve
 unless `fit_report.py current` would say FITS for the report in `application` (report,
 saved posting, profile, variant and CV unchanged, posting not ambiguous), the report is
 for the same company, job URL and requisition ID, `application.cv` is the CV it cleared
-and is among the attachments of an upload or submit, and the `reservation_token`, if
-given, is a live reservation for the same requisition.
+and is among the attachments of every application write but a field write (the
+submit, an upload, an emailed application), and the `reservation_token`, if given, is
+a live reservation for the same requisition.
+
+Paths in an action name one file each: absolute, or relative to the candidate folder
+(cv/out/X.pdf) or to the working directory (candidate/cv/out/X.pdf from the repo). A
+relative path that names two different files is refused. The bytes hashed for an
+approval are the file the fit check cleared.
 
   python tools/policy.py check   <candidate_dir> --action a.json [--dry-run] [--today YYYY-MM-DD] [--consume]
   python tools/policy.py approve <candidate_dir> --action a.json --fingerprint <from check>
@@ -144,13 +150,28 @@ def is_write(action):
     return KINDS[action["kind"]][1]
 
 
-def file_digest(path, root):
+def action_file(path, root, what="attachment"):
+    """The one file an action path names. Every path in an action (attachments,
+    application.cv, application.fit_report) is resolved here, so the bytes that are
+    hashed are the file that is cleared. Absolute: that file. Relative: against the
+    candidate folder (cv/out/X.pdf) or the working directory (candidate/cv/out/X.pdf
+    from the repository). If both exist and are different files, it is refused."""
     p = Path(path)
-    if not p.is_absolute() and not p.exists():
-        p = Path(root) / path
-    if not p.exists():
-        raise PolicyError(f"attachment not found: {path}")
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+    if p.is_absolute():
+        hits = [p] if p.is_file() else []
+    else:
+        hits = [q.resolve() for q in (Path(root) / p, Path.cwd() / p) if q.is_file()]
+    if not hits:
+        raise PolicyError(f"{what} not found: {path}")
+    if any(h.resolve() != hits[0].resolve() for h in hits[1:]):
+        raise PolicyError(f"ambiguous {what} path {path}: it names {hits[0]} in the candidate folder and "
+                          f"{hits[1]} in the working directory. Use a path inside the candidate folder "
+                          "(cv/out/...) or an absolute path.")
+    return hits[0].resolve()
+
+
+def file_digest(path, root):
+    return hashlib.sha256(action_file(path, root).read_bytes()).hexdigest()
 
 
 def payload(action, root):
@@ -174,12 +195,6 @@ def payload(action, root):
     }
 
 
-def in_root(path, root):
-    """A path from an action or a fit report, resolved against the candidate folder."""
-    p = Path(path)
-    return (p if p.is_absolute() else Path(root) / p).resolve()
-
-
 def applies(action):
     """Field writes, uploads and submits on an application, and anything declaring the
     submit phase (an emailed application) or carrying an `application` block."""
@@ -198,11 +213,12 @@ def fit_clearance(root, action):
         return ("no fit clearance: an application action needs \"application\": {company, role_title, "
                 "job_url, application_id, fit_report, cv}, naming the checked fit report and the CV it cleared.")
     fit_dir = (Path(root) / "cv" / "fit").resolve()
-    report = in_root(app["fit_report"], root)
+    try:
+        report = action_file(app["fit_report"], root, "fit report")
+    except PolicyError as e:
+        return f"no fit clearance: {e}."
     if report.parent != fit_dir or report.suffix not in (".yaml", ".yml"):
         return f"no fit clearance: the fit report must be a .yaml file in {fit_dir}, not {app['fit_report']}."
-    if not report.exists():
-        return f"no fit clearance: fit report {app['fit_report']} not found."
     state, message, rep = fit_report.current(root, report)
     if state != fit_report.FITS:
         why = {fit_report.REVISE: "revise the CV, rebuild it and check again",
@@ -219,11 +235,16 @@ def fit_clearance(root, action):
         if not same(a_val, r_val):
             return (f"wrong requisition: the action's {field} is {a_val or '(none)'!r} but the cleared fit "
                     f"report is for {r_val or '(none)'!r}. Use the fit report for this requisition.")
-    cleared_cv = in_root(rep["cv"], root)
-    if in_root(app["cv"], root) != cleared_cv:
-        return f"wrong CV: the fit check cleared {rep['cv']}, not {app['cv']}."
-    if action.get("kind") in ("upload", "submit") or action.get("attachments"):
-        attached = {in_root(a, root) for a in action.get("attachments") or []}
+    cleared_cv = (Path(root) / rep["cv"]).resolve()      # where fit_report.py checked it
+    try:
+        if action_file(app["cv"], root, "application CV") != cleared_cv:
+            return f"wrong CV: the fit check cleared {rep['cv']}, not {app['cv']}."
+        attached = {action_file(a, root) for a in action.get("attachments") or []}
+    except PolicyError as e:
+        return f"wrong CV: {e}."
+    # Every application write but typing into a field sends files: the final submit,
+    # an upload, an emailed application. The cleared CV must be among them.
+    if action.get("kind") != "field_write" or action.get("attachments"):
         if cleared_cv not in attached:
             return (f"wrong CV: the cleared CV {rep['cv']} is not among the attachments "
                     f"({', '.join(map(str, action.get('attachments') or [])) or 'none'}).")

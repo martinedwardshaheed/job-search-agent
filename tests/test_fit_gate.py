@@ -331,3 +331,99 @@ def test_a_resumed_application_is_checked_again(app, site):
     candidate_approves(app, path)
     assert agent_applies(app, site, path, token)[0] == "submitted"
     assert reached(log)["submitted"] == 1
+
+
+# ---- review of PR #23 ---------------------------------------------------------------
+# P1: one path names one file. The attachment that is hashed (and approved) is the
+# file that is fit-cleared, whatever the working directory.
+
+def run_in(cwd, *args):
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, *map(str, args)], cwd=cwd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return r.returncode, r.stdout + r.stderr
+
+
+def permit_submit(cand, **extra):
+    g = yaml.safe_load((cand / "guardrails.yaml").read_text(encoding="utf-8"))
+    g["mode"] = "autopilot"
+    g.setdefault("approvals", {}).update(submit=False, email_send=False)
+    for k, v in extra.items():
+        g.setdefault(k, {}).update(v)
+    (cand / "guardrails.yaml").write_text(yaml.safe_dump(g), encoding="utf-8")
+
+
+def submit_file(cand, cv):
+    a = {"id": "paths", "kind": "submit", "channel": "portal", "target": "https://x.example/apply",
+         "attachments": [cv], "application": FIT_APPLICATION | {"cv": cv}}
+    path = cand / "state" / "actions" / "paths.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(a), encoding="utf-8")
+    return path
+
+
+def hashed(cwd, cand, path):
+    code, out = run_in(cwd, REPO / "tools" / "policy.py", "show", cand.resolve(), "--action", path)
+    assert code == 0, out
+    return json.loads(out)["payload"]["attachments"][0][1]
+
+
+@pytest.mark.parametrize("form", ["candidate-relative", "repository-relative", "absolute"])
+def test_every_path_form_hashes_exactly_the_cleared_cv(app, form):
+    import hashlib
+    permit_submit(app)
+    cwd = app.parent if form == "repository-relative" else REPO
+    cv = {"candidate-relative": FIT_CV, "repository-relative": f"{app.name}/{FIT_CV}",
+          "absolute": str((app / FIT_CV).resolve())}[form]
+    path = submit_file(app, cv)
+    code, out = run_in(cwd, REPO / "tools" / "policy.py", "check", app.resolve(), "--action", path,
+                       "--today", TODAY)
+    assert code == 0, out
+    assert hashed(cwd, app, path) == hashlib.sha256((app / FIT_CV).read_bytes()).hexdigest()
+
+
+def test_a_shadow_file_in_the_working_directory_is_refused(app, tmp_path):
+    permit_submit(app)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / FIT_CV).parent.mkdir(parents=True)
+    path = submit_file(app, FIT_CV)
+    # another working directory without that path: the candidate's file, allowed
+    code, out = run_in(elsewhere, REPO / "tools" / "policy.py", "check", app.resolve(), "--action", path,
+                       "--today", TODAY)
+    assert code == 0, out
+    # the same relative path now names a different file there: refused, never hashed as one and cleared as the other
+    (elsewhere / FIT_CV).write_bytes(b"%PDF a different CV")
+    for cmd in ("check", "show"):
+        code, out = run_in(elsewhere, REPO / "tools" / "policy.py", cmd, app.resolve(), "--action", path,
+                           "--today", TODAY)
+        assert code == 20 and "ambiguous attachment path" in out, out
+
+
+# P2: an emailed application is a final send: the cleared CV must be attached.
+
+def test_an_emailed_application_without_the_cleared_cv_is_never_sent(app):
+    permit_submit(app, email={"who_sends": "agent"})
+    sent = []
+
+    def agent_sends(attachments):
+        a = {"id": "email-apply", "kind": "email", "channel": "email", "via": "connector",
+             "phases": ["submit"], "recipient": "recruiter@fabrikam.example",
+             "content": "Please consider my application.", "application": dict(FIT_APPLICATION)}
+        if attachments is not None:
+            a["attachments"] = attachments
+        path = app / "state" / "actions" / "email-apply.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(a), encoding="utf-8")
+        code, out = check(app, path, "--consume")
+        if code == 0:
+            sent.append(a)
+        return code, out
+
+    for attachments in ([], None, [LETTER]):
+        code, out = agent_sends(attachments)
+        assert code == 20 and "not among the attachments" in out, out
+    assert sent == []
+    code, out = agent_sends([FIT_CV, LETTER])                 # the control: the cleared CV attached
+    assert code == 0, out
+    assert len(sent) == 1
