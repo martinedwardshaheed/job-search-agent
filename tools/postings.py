@@ -106,6 +106,15 @@ def header_value(doc, key):
     return m.group(1).strip() if m else ""
 
 
+def body(doc):
+    """The employer's text from a saved copy: what's inside the fence, unchanged."""
+    m = re.search(r"^(`{3,})text\n", doc, re.M)
+    if not m:
+        return ""
+    end = doc.rfind("\n" + m.group(1) + "\n")
+    return doc[m.end():end] if end > m.end() else ""
+
+
 def render(company, role_title, job_url, application_id, text, saved):
     key = posting_key(company, job_url, application_id)
     body = text.strip()

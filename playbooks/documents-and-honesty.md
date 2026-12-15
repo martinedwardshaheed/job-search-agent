@@ -74,6 +74,23 @@ A CV passes through three different checks. None of them alone proves a CV is tr
 - A PASS from the verifier means these checks passed. It is not proof that every
   sentence is true: the candidate still reviews the documents.
 
+## The fit check: is this CV right for this posting?
+
+A CV can contain only true claims and still be the wrong CV for the job. After it
+verifies, `cv-tailor` writes a fit report (`tools/fit_report.py`) against the
+**saved** posting:
+
+- every requirement **quoted word for word**, so none is invented, and every bullet or
+  must/required sentence accounted for, so none is quietly dropped (`[checked]`);
+- for each: mandatory, preferred or eligibility, and met, unmet or unknown, with the
+  profile facts and the CV text that show it (`[judgement]`: the agent's reading);
+- **an unmet must-have means don't apply, whatever the score**; an unknown one goes
+  to the candidate; a met must-have the CV doesn't show means tailor again.
+
+The verdict is tied to the exact posting text, profile, variant, CV and report.
+Change any of them and it is stale. It is not an employer ATS score and predicts
+nothing about hiring.
+
 ## Cover letters and application emails
 
 - Use the `cover-letter-generator` skill. Short: about 250–350 words; three paragraphs.

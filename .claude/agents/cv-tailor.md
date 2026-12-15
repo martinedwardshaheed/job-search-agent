@@ -41,14 +41,22 @@ Skills: `resume-tailor`, `resume-ats-optimizer`, `resume-bullet-writer`,
 4. Verify: `python tools/verify_cv.py candidate <pdf> --variant <variant-file>`.
    It must pass. It re-runs the builder's fact checks on the variant, then checks
    page count for the market, name and credential IDs, placeholders, leaked employer
-   names from other variants, and gap words the candidate can't defend. It is a
-   document check with a stated coverage. It can't judge what free text means, so the
-   title line and summary always go to the candidate at the documents gate.
-5. Cover letter: write `candidate/cv/out/<company>_<role>_cover_letter.txt`. If the
+   names from other variants, and gap words the candidate can't defend. It can't judge
+   meaning: the title line and summary always go to the candidate at the documents gate.
+5. **Fit check against the exact posting.** Write `candidate/cv/fit/<variant key>.yaml`
+   (format: `examples/sample-candidate/cv/fit/example_fit.yaml`): each requirement of
+   the saved posting **quoted word for word**, its `kind` (mandatory, preferred,
+   eligibility), `status` (met, unmet, unknown), the profile `evidence` and the `on_cv`
+   text that shows it; other bullets go in `not_requirements` with a reason. No fact,
+   no `met`; not sure, `unknown`. Run `python tools/fit_report.py check candidate <report>`:
+   `INVALID` → fix the report. `REVISE CV` → a met must-have isn't on the CV: change the
+   variant, rebuild, verify, check again. `ASK` / `DO NOT APPLY` → stop and report it
+   (no score overrides an unmet must-have). `FITS` → done; any later change makes it stale.
+6. Cover letter: write `candidate/cv/out/<company>_<role>_cover_letter.txt`. If the
    portal takes a file: `python tools/docx_to_pdf.py <letter>.txt <letter>.pdf`.
    Apply straight. No question-first framing. Every claim in the letter also traces
    to `profile.yaml`.
-6. Non-Latin languages (e.g. Arabic) need LibreOffice for the PDF. If
+7. Non-Latin languages (e.g. Arabic) need LibreOffice for the PDF. If
    `docx_to_pdf.py` says so, report it rather than shipping an unreadable PDF.
 
 ## Rules
@@ -73,7 +81,8 @@ Skills: `resume-tailor`, `resume-ats-optimizer`, `resume-bullet-writer`,
   language level.
 - Keep the employer-neutral CV current for job-board profiles.
 
-Report: file paths, the verification output, the `claims.py check` result (every
+Report: file paths, the verification output, the fit verdict with its unmet,
+unknown and preferred-but-missing requirements, the `claims.py check` result (every
 claim still NEEDS REVIEW, with its fingerprint and why), and any fact you wished you
 had but didn't (so the orchestrator can ask the candidate). Hand off; do not apply.
 

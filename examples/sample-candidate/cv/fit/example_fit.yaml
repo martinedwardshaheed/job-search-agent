@@ -1,0 +1,51 @@
+# The final fit check for one tailored CV against one saved posting (FICTIONAL example).
+# cv-tailor writes it after the CV is built and verified, then runs:
+#   python tools/fit_report.py check candidate cv/fit/<this file>
+# Every quote is copied word for word from the saved posting. `status` and `kind` are
+# the agent's judgement; the tool checks the quotes, the evidence and the CV text.
+company: "Fabrikam"
+role_title: "PMO Analyst"
+job_url: "https://careers.fabrikam.example/jobs/pmo-analyst-123"
+application_id: ""
+variant: cv/variants/example_variant.yaml
+cv: cv/out/ALEX_SAMPLE_RIVERA_CV_fabrikam_pmo_analyst.pdf
+
+requirements:
+  - quote: "Minimum 3 years of experience in a PMO role"
+    kind: mandatory
+    status: met
+    evidence: [tenure_statements.0]
+    on_cv: ["4 years 7 months in dedicated PMO roles"]
+  - quote: "Hands-on experience maintaining RAID logs and milestone plans"
+    kind: mandatory
+    status: met
+    evidence: [experience.0.bullets.0]
+    on_cv: ["Maintained RAID logs and milestone trackers"]
+  - quote: "Experience building dashboards in Power BI"
+    kind: mandatory
+    status: met
+    evidence: [experience.0.bullets.1, skills.tools]
+    on_cv: ["Built Power BI dashboards"]
+  - quote: "Must be based in the UAE and able to work on site in Dubai"
+    kind: eligibility
+    status: met
+    evidence: [work_authorization.0, identity.city]
+    on_cv: ["Dubai-based on a family visa"]
+  - quote: "PMP or PRINCE2 certification"
+    kind: preferred
+    status: met
+    evidence: [certifications.0]
+    on_cv: ["Project Management Professional (PMP)"]
+  - quote: "SAFe experience"
+    kind: preferred
+    status: unmet
+    note: "Declared gap (profile gaps: SAFe). Leave it off the CV; use the standard gap answer if asked."
+  - quote: "Arabic language skills"
+    kind: preferred
+    status: met
+    evidence: [languages.1]
+    on_cv: ["Arabic (native)"]
+
+not_requirements:
+  - quote: "Competitive salary and annual flights"
+    reason: "what the employer offers, not a requirement"

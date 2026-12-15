@@ -23,6 +23,8 @@ Run the cheap, decisive checks first. A role that fails any gate is rejected
    demonstrate, required, essential* next to anything matching a `gaps[].keywords`
    entry in `profile.yaml`. If one is unmet → **do not apply**, even at a high
    score. These buried gates cost more applications than any headline mismatch.
+   The same rule runs again on the finished CV (`tools/fit_report.py`, see
+   `documents-and-honesty.md`).
 6. **Employer screener questions.** Open them before building a CV. Twice in the
    source campaign the screener described a different job from the JD body
    (scores fell from 72% to 40% and from 68% to 45% once read).

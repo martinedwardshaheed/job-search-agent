@@ -80,8 +80,12 @@ channel, gaps, one-line why) and the rejected count. Approved ids move on.
 `limits.max_tailored_per_day`), dispatch `cv-tailor`. Roles can run in parallel:
 this phase doesn't use the browser.
 
-**⛔ Gate `documents`.** Show each CV/letter path, its title line and summary, and the
-verification result.
+**⛔ Gate `documents`.** Show each CV/letter path, its title line and summary, the
+verification result, and the **fit verdict** (`fit_report.py check`): the requirements
+it marks unmet or unknown, and which lines are the agent's judgement. `DO NOT APPLY`
+→ the role doesn't move on, whatever its score; tell the candidate why. `ASK` → the
+candidate answers the unknown requirement (a new fact goes into `profile.yaml` in their
+words, then `cv-tailor` checks again). Only a current `FITS` moves to Apply.
 **Claims needing review** (whatever the guardrails say, also in autopilot: the CV
 can't be built without them). For each claim `cv-tailor` returned as NEEDS REVIEW,
 show the exact wording, the facts it cites and what they don't support, and ask the
