@@ -29,7 +29,8 @@ facts, and where the finished CV shows it:
 
 What `check` verifies mechanically, and labels [checked]:
 - the saved posting for this company/URL/ID exists and is unambiguous (postings.py);
-- every quote is in that posting, word for word (so no requirement is invented);
+- every quote is in that posting, word for word and on whole tokens (so no
+  requirement is invented, and "C" is never a quote of "C++" or "C#");
 - every bullet line in the posting, and every sentence saying must / required /
   essential / mandatory / minimum, is quoted in full by requirements and
   not_requirements (several quotes may split a compound line; only connectors such as
@@ -111,21 +112,49 @@ def posting_lines(text):
 CONNECTORS = {"and", "or", "as", "well", "also", "plus", "with", "a", "an", "the", "of", "in", "to"}
 
 
+def _joins_token(text, i, step):
+    """Whether position i (just outside a match) continues the token at the match's
+    edge: a letter or digit, + or # (C++, C#), or a dot between word characters
+    (Node.js, .NET). Such a match ends inside a technical name."""
+    if not 0 <= i < len(text):
+        return False
+    ch = text[i]
+    if ch.isalnum() or ch == "_" or ch in "+#":
+        return True
+    nxt = i + step
+    return ch == "." and 0 <= nxt < len(text) and text[nxt].isalnum()
+
+
+def occurrences(needle, hay):
+    """Start positions of needle in hay that begin and end on whole tokens, so
+    "with c" is not found in "with c++" and "c" not in "c#"."""
+    out, start = [], hay.find(needle) if needle else -1
+    while start != -1:
+        end = start + len(needle)
+        if not _joins_token(hay, start - 1, -1) and not _joins_token(hay, end, 1):
+            out.append(start)
+        start = hay.find(needle, start + 1)
+    return out
+
+
+def contains(hay, needle):
+    return bool(occurrences(flat(needle), flat(hay)))
+
+
 def uncovered(line, quotes):
     """The words of a posting line that no quote covers. A line is accounted for only
     when nothing but connectors is left: quoting half of "Power BI and US citizenship"
     leaves "us citizenship" uncovered, so that condition can't be silently dropped."""
     fl = flat(line)
-    if any(q and fl in q for q in quotes):
+    if any(q and occurrences(fl, q) for q in quotes):
         return []
     covered = [False] * len(fl)
     for q in quotes:
-        start = fl.find(q) if q else -1
-        while start != -1:
+        for start in occurrences(q, fl):
             covered[start:start + len(q)] = [True] * len(q)
-            start = fl.find(q, start + 1)
     rest = "".join(ch if not covered[i] else " " for i, ch in enumerate(fl))
-    return [w for w in re.findall(r"\w+", rest) if w not in CONNECTORS]
+    # Keep the symbols that are part of a name: an uncovered "++" or "#" is a condition.
+    return [w for w in re.findall(r"[\w+#]+", rest) if w not in CONNECTORS]
 
 
 MIN_SHOWN = 3   # letters or digits: a quote shorter than this matches almost any CV
@@ -209,11 +238,11 @@ def evaluate(candidate, report_file):
             errors.append(f"{where}: 'quote' is empty")
             continue
         quotes.append(flat(q))
-        if flat(q) not in ftext:
+        if not contains(ftext, q):
             errors.append(f"{where}: quote is not in the saved posting word for word: {q!r}")
         if kind not in KINDS:
             errors.append(f"{where}: kind must be one of {sorted(KINDS)}")
-        must_lines = [ln for ln in posting_lines(text) if MUST.search(ln) and flat(q) in flat(ln)]
+        must_lines = [ln for ln in posting_lines(text) if MUST.search(ln) and contains(ln, q)]
         if kind == "preferred" and must_lines and not str(r.get("note") or "").strip():
             errors.append(f"{where}: the posting says this is required ({must_lines[0]!r}); "
                           "marked preferred without a note saying why")
@@ -233,7 +262,7 @@ def evaluate(candidate, report_file):
         if status == "met":
             if not evidence:
                 errors.append(f"{where}: 'met' needs the profile facts that meet it (evidence)")
-            missing = [t for t in on_cv if flat(t) not in cv]
+            missing = [t for t in on_cv if not contains(cv, t)]
             for t in missing:
                 errors.append(f"{where}: on_cv text is not in the CV: {t!r}")
             if not on_cv:
@@ -256,7 +285,7 @@ def evaluate(candidate, report_file):
         if not q or not str(r.get("reason") or "").strip():
             errors.append(f"not_requirements[{i}]: needs a quote and a reason")
             continue
-        if flat(q) not in ftext:
+        if not contains(ftext, q):
             errors.append(f"not_requirements[{i}]: quote is not in the saved posting: {q!r}")
         quotes.append(flat(q))
     for line in posting_lines(text):

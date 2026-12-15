@@ -267,3 +267,51 @@ def test_an_ambiguous_posting_after_the_check_is_never_current(fit):
     assert code == 2 and "ambiguous" in out
     assert not (fit / "cv" / "fit" / "example_fit.status.json").exists()   # the old FITS is withdrawn
     assert run_tool(F, "current", fit, path)[0] == 3
+
+
+# ---- second review of PR #22: technical names are whole tokens -----------------
+
+@pytest.mark.parametrize("line,quote,leftover", [
+    ("Must have experience with C++", "Must have experience with C", "c++"),     # the reviewer's probe
+    ("Must have experience with C#", "Must have experience with C", "c#"),
+    ("Must have experience with Node.js", "Must have experience with Node", "node.js"),
+])
+def test_a_quote_never_ends_inside_a_technical_name(fit, line, quote, leftover):
+    compound_posting(fit, line)
+    data = report(fit)
+    r = req(data, "Experience building dashboards in Power BI")
+    r.update(quote=quote, evidence=["skills.tools"], on_cv=["Built Power BI dashboards"])
+    code, out = check(fit, write(fit, data))
+    assert code == 2 and "VERDICT: FITS" not in out, out
+    assert "quote is not in the saved posting" in out and "not accounted for" in out
+    assert leftover.split(".")[0] in out.lower()
+
+
+def test_a_whole_technical_name_quote_is_accepted(fit):
+    compound_posting(fit, "Must have experience with C++")
+    data = report(fit)
+    r = req(data, "Experience building dashboards in Power BI")
+    r.update(quote="Must have experience with C++", status="unmet", evidence=[], on_cv=[],
+             note="No C++ in the profile.")
+    code, out = check(fit, write(fit, data))
+    assert code == 20 and "DO NOT APPLY" in out and "C++" in out, out
+
+
+def test_technical_names_split_across_quotes_cover_the_line(fit):
+    compound_posting(fit, "Experience building dashboards in Power BI, and C++ and C#")
+    data = report(fit)
+    for q in ("C++", "C#"):
+        data["requirements"].append({"quote": q, "kind": "preferred", "status": "unmet",
+                                     "note": "Not in the profile."})
+    code, out = check(fit, write(fit, data))
+    assert code == 0 and "VERDICT: FITS" in out, out
+    data["requirements"].pop()                     # drop the C# quote: c# is left uncovered
+    code, out = check(fit, write(fit, data))
+    assert code == 2 and "'c#'" in out, out
+
+
+def test_on_cv_text_must_end_on_a_whole_word_too(fit):
+    data = report(fit)
+    req(data, "Experience building dashboards in Power BI")["on_cv"] = ["Built Power B"]
+    code, out = check(fit, write(fit, data))
+    assert code == 2 and "on_cv text is not in the CV" in out, out
