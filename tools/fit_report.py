@@ -31,10 +31,11 @@ What `check` verifies mechanically, and labels [checked]:
 - the saved posting for this company/URL/ID exists and is unambiguous (postings.py);
 - every quote is in that posting, word for word (so no requirement is invented);
 - every bullet line in the posting, and every sentence saying must / required /
-  essential / mandatory / minimum, is accounted for by a requirement or a
-  not_requirement (so none is silently dropped);
+  essential / mandatory / minimum, is quoted in full by requirements and
+  not_requirements (several quotes may split a compound line; only connectors such as
+  "and"/"or" may be left over), so no condition is silently dropped;
 - a `met` requirement cites profile facts that exist and may be cited (claims.py
-  rules), and each `on_cv` text is in the CV's PDF text;
+  rules), and each `on_cv` text (a list of non-blank text) is in the CV's PDF text;
 - a met requirement the CV doesn't show, and any unmet or unknown one, carries a
   recommendation or a note;
 - a posting line that says must / required / essential / mandatory / minimum is
@@ -106,11 +107,44 @@ def posting_lines(text):
     return out
 
 
-def accounted(line, quotes):
-    """A quote covers a line if it contains the line, or is most of it (a short
-    fragment can't account for a long requirement)."""
+# Words that join conditions without adding one ("X and Y", "X, or Y").
+CONNECTORS = {"and", "or", "as", "well", "also", "plus", "with", "a", "an", "the", "of", "in", "to"}
+
+
+def uncovered(line, quotes):
+    """The words of a posting line that no quote covers. A line is accounted for only
+    when nothing but connectors is left: quoting half of "Power BI and US citizenship"
+    leaves "us citizenship" uncovered, so that condition can't be silently dropped."""
     fl = flat(line)
-    return any(q and (fl in q or (q in fl and len(q) * 2 >= len(fl))) for q in quotes)
+    if any(q and fl in q for q in quotes):
+        return []
+    covered = [False] * len(fl)
+    for q in quotes:
+        start = fl.find(q) if q else -1
+        while start != -1:
+            covered[start:start + len(q)] = [True] * len(q)
+            start = fl.find(q, start + 1)
+    rest = "".join(ch if not covered[i] else " " for i, ch in enumerate(fl))
+    return [w for w in re.findall(r"\w+", rest) if w not in CONNECTORS]
+
+
+MIN_SHOWN = 3   # letters or digits: a quote shorter than this matches almost any CV
+
+
+def text_list(value, name):
+    """(items, problems): a list of non-blank strings, or an empty list when absent.
+    A blank or tiny entry is never "found" in the CV: '' is inside every text."""
+    if value is None:
+        return [], []
+    if not isinstance(value, list):
+        return [], [f"'{name}' must be a list of text, not {type(value).__name__}"]
+    items, problems = [], []
+    for v in value:
+        if not isinstance(v, str) or len(re.sub(r"[^\w]", "", v)) < MIN_SHOWN:
+            problems.append(f"'{name}' entry {v!r} is blank, too short or not text")
+        else:
+            items.append(v.strip())
+    return items, problems
 
 
 def status_path(candidate, report_file):
@@ -121,7 +155,8 @@ def bound_files(candidate, rep, posting_file, posting_doc):
     c = Path(candidate)
     return {
         "report": None,  # filled by the caller
-        "posting": {"path": str(posting_file), "sha256": postings.text_hash(postings.body(posting_doc))},
+        "posting": {"path": str(Path(posting_file).resolve()),
+                    "sha256": postings.text_hash(postings.body(posting_doc))},
         "profile": sha(c / "profile.yaml"),
         "variant": sha(c / rep["variant"]),
         "cv": sha(c / rep["cv"]),
@@ -185,8 +220,10 @@ def evaluate(candidate, report_file):
         if status not in STATUSES:
             errors.append(f"{where}: status must be one of {sorted(STATUSES)}")
             continue
-        evidence = r.get("evidence") or []
-        on_cv = r.get("on_cv") or []
+        evidence, bad = text_list(r.get("evidence"), "evidence")
+        errors += [f"{where}: {b}" for b in bad]
+        on_cv, bad = text_list(r.get("on_cv"), "on_cv")
+        errors += [f"{where}: {b}" for b in bad]
         advice = str(r.get("recommendation") or r.get("note") or "").strip()
         for ref in evidence:
             try:
@@ -223,9 +260,10 @@ def evaluate(candidate, report_file):
             errors.append(f"not_requirements[{i}]: quote is not in the saved posting: {q!r}")
         quotes.append(flat(q))
     for line in posting_lines(text):
-        if not accounted(line, quotes):
+        left = uncovered(line, quotes)
+        if left:
             errors.append(f"posting line not accounted for (a requirement, or a not_requirement "
-                          f"with a reason): {line!r}")
+                          f"with a reason): {line!r}; not quoted: {' '.join(left)!r}")
     lines.append(("checked", f"{len(reqs)} requirements quoted from the posting; every bullet and "
                   "must/required sentence accounted for; evidence exists; on_cv text is in the CV"
                   if not errors else "mechanical checks failed (below)"))
@@ -248,6 +286,7 @@ def evaluate(candidate, report_file):
         verdict = FITS
     binding = bound_files(c, rep, posting_file, doc)
     binding["report"] = sha(report_file)
+    binding["posting"]["state"] = state
     return verdict, lines, binding
 
 
@@ -258,8 +297,12 @@ def cmd_check(a):
     print(f"VERDICT: {verdict}")
     print("COVERAGE: [checked] lines are mechanical; [judgement] lines are the agent's reading of the "
           "posting and the profile. Not an employer ATS score or a hiring prediction.")
-    if binding:
-        path = status_path(a.candidate, a.report)
+    path = status_path(a.candidate, a.report)
+    if not binding:
+        # A failing check withdraws any earlier result for this report: an old FITS
+        # must never outlive a check that no longer passes.
+        path.unlink(missing_ok=True)
+    else:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"verdict": verdict, "files": binding,
                                     "checked_at": dt.datetime.now().isoformat(timespec="seconds")},
@@ -277,9 +320,13 @@ def cmd_current(a):
         rep = load_yaml(a.report)
         state, hits = postings.find(Path(a.candidate), rep["company"], rep["job_url"],
                                     rep.get("application_id") or "")
-        now = bound_files(a.candidate, rep, hits[0], hits[0].read_text(encoding="utf-8")) if hits else None
-        if now:
-            now["report"] = sha(a.report)
+        if state not in ("found", "fallback") or len(hits) != 1:
+            print(f"STALE: the saved posting for this role is now {state} "
+                  f"({len(hits)} copies match). Check again; it will say what to fix.")
+            return EXIT[STALE]
+        now = bound_files(a.candidate, rep, hits[0], hits[0].read_text(encoding="utf-8"))
+        now["report"] = sha(a.report)
+        now["posting"]["state"] = state
     except (OSError, KeyError, TypeError):
         now = None
     if now != rec["files"]:
