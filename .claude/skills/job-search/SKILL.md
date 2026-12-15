@@ -97,8 +97,8 @@ candidate adds a new fact, record it in `profile.yaml` only as the candidate sta
 
 **4. Apply.** Dispatch `application-agent` **one role at a time** (one shared
 browser; parallel application agents steal each other's tabs). Brief each with the
-role, URL, channel, CV and letter paths, the run id (`run-YYYY-MM-DD`) and `dry-run`
-if set. Stop at `limits.max_applications_per_day`.
+role, URL, channel, CV and letter paths, the fit report with its current `FITS`, the
+run id (`run-YYYY-MM-DD`) and `dry-run` if set. Stop at `limits.max_applications_per_day`.
 
 **⛔ Gate `submit`** (inside each application). This gate comes **before the first
 field is typed or file uploaded**, because uploads and autosaved fields reach the
