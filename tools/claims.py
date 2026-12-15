@@ -105,31 +105,39 @@ def sentences(text):
     return [s.strip() for s in re.split(r"(?<=[.!?;])\s+", text or "") if s.strip()]
 
 
-def normalize(variant):
-    """Turn the cited forms into the plain text the builder prints, keeping the
-    claims aside. Safe to call more than once."""
-    if "_claims" in variant:
-        return variant
-    claims = []
+def rendered(variant):
+    """A new dict: the variant with the text the builder prints (summary and own_lines
+    as plain strings). Pure: the variant is never changed, nothing is cached, and keys
+    starting with "_" from the file are dropped (they are never trusted)."""
+    out = {k: v for k, v in variant.items() if not str(k).startswith("_")}
     summary = variant.get("summary")
     if isinstance(summary, list):
-        texts = []
+        out["summary"] = " ".join(_text_and_facts(item, f"summary[{i}]")[0].strip()
+                                  for i, item in enumerate(summary))
+    lines = variant.get("own_lines") or {}
+    if lines:
+        out["own_lines"] = {k: _text_and_facts(v, f"own_lines.{k}")[0] for k, v in lines.items()}
+    return out
+
+
+def text_claims(variant):
+    """Summary sentences and own-layout lines, worked out from the variant's CURRENT
+    text every time (never from a cached or serialized list)."""
+    out = []
+    summary = variant.get("summary")
+    if isinstance(summary, list):
         for i, item in enumerate(summary):
             text, facts = _text_and_facts(item, f"summary[{i}]")
-            texts.append(text.strip())
-            claims.append({"where": f"Summary sentence {i + 1}", "text": text.strip(), "facts": facts})
-        variant["summary"] = " ".join(texts)
+            if text.strip():
+                out.append({"where": f"Summary sentence {i + 1}", "text": text.strip(), "facts": facts})
     elif summary:
         for i, s in enumerate(sentences(str(summary))):
-            claims.append({"where": f"Summary sentence {i + 1}", "text": s, "facts": []})
-    lines = variant.get("own_lines") or {}
-    for key in list(lines):
-        text, facts = _text_and_facts(lines[key], f"own_lines.{key}")
-        lines[key] = text
+            out.append({"where": f"Summary sentence {i + 1}", "text": s, "facts": []})
+    for key, value in (variant.get("own_lines") or {}).items():
+        text, facts = _text_and_facts(value, f"own_lines.{key}")
         if text.strip():
-            claims.append({"where": f"own_lines.{key}", "text": text.strip(), "facts": facts})
-    variant["_claims"] = claims
-    return variant
+            out.append({"where": f"own_lines.{key}", "text": text.strip(), "facts": facts})
+    return out
 
 
 def bullet_claims(profile, variant):
@@ -152,8 +160,7 @@ def bullet_claims(profile, variant):
 
 
 def all_claims(profile, variant):
-    normalize(variant)
-    return list(variant["_claims"]) + bullet_claims(profile, variant)
+    return text_claims(variant) + bullet_claims(profile, variant)
 
 
 # ------------------------------------------------------------ facts

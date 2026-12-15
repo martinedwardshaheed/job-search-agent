@@ -357,9 +357,10 @@ def check_own_lines(profile, variant):
 def validate(profile, variant):
     """Every rule check a variant must pass before a CV is built (and again in verify_cv.py).
     Evidence for free-text claims is checked separately (check_evidence): it needs the
-    candidate's review ledger."""
+    candidate's review ledger. The checks run on the text the builder prints,
+    worked out from the variant afresh; the variant itself is never changed."""
     try:
-        claims.normalize(variant)
+        variant = claims.rendered(variant)
     except claims.ClaimError as e:
         raise FactError(str(e))
     check_title(profile, variant)
@@ -605,15 +606,18 @@ def main():
     paths = candidate_paths(a.candidate_dir)
     profile = load_yaml(paths["profile"])
     variant = load_yaml(a.variant)
-    variant["_candidate_dir"] = a.candidate_dir
     settings = load_yaml(paths["cv_settings"]) if paths["cv_settings"].exists() else {}
     mode = a.mode or settings.get("mode", "template")
 
     try:
         validate(profile, variant)
         check_evidence(a.candidate_dir, profile, variant)
-    except FactError as e:
+        # What gets printed is derived from the same variant object the checks just
+        # read, after they ran: the checked claims and the printed text can't differ.
+        variant = claims.rendered(variant)
+    except (FactError, claims.ClaimError) as e:
         sys.exit(f"REFUSED: {e}")
+    variant["_candidate_dir"] = a.candidate_dir
 
     paths["out"].mkdir(parents=True, exist_ok=True)
     name = (profile.get("identity", {}).get("cv_name") or profile.get("identity", {}).get("full_name") or "Candidate")
