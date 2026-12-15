@@ -14,6 +14,12 @@ features some parsers read badly (tables, text boxes, columns, headers/footers,
 images). These are observations about this file, not an ATS score: parsers differ,
 and nothing here claims a CV will or won't pass any given system.
 
+Files on the command line are absolute, or relative to the candidate folder
+(cv/audit.yaml) or the working directory; two different files at one relative path
+are refused. Role dates are read in the experience section only: with no
+recognisable experience heading they aren't checked (`dates_unchecked`), never read
+from education or certificates.
+
 `check` validates the audit the agent writes (format: templates/cv-audit.template.yaml)
 and prints it for the candidate, highest priority first:
   - every area is covered: positioning, clarity, relevance, evidence, dates,
@@ -24,8 +30,10 @@ and prints it for the candidate, highest priority first:
   - every observation `scan` reports as a risk is answered by a finding (`observed`);
   - a proposed change may contain a number only if it is in the CV, the profile or
     the candidate's answer: missing metrics become questions, never invented figures;
-  - no universal claims: "every ATS", "ATS will reject", "N% of recruiters",
-    "guaranteed";
+  - no universal claims in the audit's own words: "every ATS", "an ATS will (or
+    won't) reject", "N% of recruiters", "guaranteed". A `quote` from the CV and the
+    candidate's `answer` aren't the audit's words, and a sentence telling them to
+    remove or not make such a claim is a warning, not the claim;
   - `layout: own` needs a `layout_review`: each observed layout risk, its tradeoff
     and the recommendation, without claiming compatibility with every ATS;
   - the roles and markets are among the candidate's confirmed targets.
@@ -178,7 +186,7 @@ def scan(path):
         end = min([h for h in heads if h > start] + [len(lines)])
         roles_text = "\n".join(lines[start:end])
     else:
-        roles_text = text
+        roles_text = None           # unknown boundaries: never read education dates as roles
     add("sections", "structure", "sections found: " + (", ".join(found) or "none"), risk=False)
     for sec in EXPECTED:
         if sec not in found:
@@ -192,12 +200,15 @@ def scan(path):
 
     # dates
     ranges, formats = [], set()
-    for m in RANGE.finditer(roles_text):
+    if roles_text is None:
+        add("dates_unchecked", "dates", "no experience heading recognised, so role dates were not checked: "
+            "ask which section lists the roles, and check its dates by reading it")
+    for m in RANGE.finditer(roles_text or ""):
         start, f1 = to_month(m.group(1))
         end, f2 = to_month(m.group(2), end=True)
         formats.update(f for f in (f1, f2) if f != "present")
         ranges.append((m.group(0), start, end))
-    if not ranges:
+    if roles_text is not None and not ranges:
         add("dates_none", "dates", "no date ranges found for roles")
     if len(formats) > 1:
         add("dates_mixed_formats", "dates", "dates in several formats: " + ", ".join(sorted(formats)))
@@ -236,6 +247,8 @@ UNIVERSAL = [
     (r"\b(all|every|any|most)\s+(ATS|ATSs|ATSes|applicant tracking systems?)\b", "a claim about every ATS"),
     (r"\bATS(s|es)?\b[^.]{0,40}\b(will|always|automatically)\s+(reject|discard|filter|bin|drop)", "a claim "
      "that an ATS will reject it"),
+    (r"\bATS(s|es)?\b[^.]{0,40}\b(won'?t|will not|never|can'?t|cannot)\s+(reject|discard|filter|bin|drop|miss|"
+     "misread)", "a claim that an ATS won't reject it"),
     (r"\b\d+(?:\.\d+)?\s*%\s+of\s+(cvs|resumes|applications|recruiters|candidates|employers|companies|hiring)",
      "an unsourced statistic"),
     (r"\bguarantee", "a guarantee"),
@@ -243,15 +256,50 @@ UNIVERSAL = [
 ]
 
 
-def strings(value):
+# Text the agent didn't author: the CV's own words and the candidate's answers. They
+# may contain the very claim a finding criticises.
+NOT_ASSERTED = {"quote", "answer", "section"}
+# A sentence that tells the candidate to take a claim out is a warning, not the claim.
+WARNING = re.compile(r"\b(remove|delete|drop|cut|strike|replace|reword|avoid|unsupported|unsupportable|"
+                     r"unproven|unverifiable)\b|\b(do not|don'?t|never)\s+(claim|say|promise|write|state|use)\b",
+                     re.I)
+
+
+def strings(value, skip=()):
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
-        for v in value.values():
-            yield from strings(v)
+        for k, v in value.items():
+            if k not in skip:
+                yield from strings(v, skip)
     elif isinstance(value, list):
         for v in value:
-            yield from strings(v)
+            yield from strings(v, skip)
+
+
+def assertions(audit):
+    """The audit's own sentences that assert something (not quotes, not warnings)."""
+    for s in strings(audit, NOT_ASSERTED):
+        for sentence in re.split(r"(?<=[.!?;])\s+", s):
+            if sentence.strip() and not WARNING.search(sentence):
+                yield sentence
+
+
+def locate(candidate, path, what):
+    """A file given on the command line: absolute, or relative to the candidate folder
+    (cv/audit.yaml) or the working directory (candidate/cv/audit.yaml from the repo).
+    Two different files at one relative path are refused."""
+    p = Path(path)
+    if p.is_absolute():
+        hits = [p] if p.is_file() else []
+    else:
+        hits = [q.resolve() for q in (Path(candidate) / p, Path.cwd() / p) if q.is_file()]
+    if not hits:
+        raise SystemExit(f"{what} not found: {path} (looked in {candidate} and the working directory)")
+    if any(h != hits[0] for h in hits[1:]):
+        raise SystemExit(f"ambiguous {what} path {path}: {hits[0]} and {hits[1]} are different files. "
+                         "Give a path inside the candidate folder or an absolute path.")
+    return hits[0]
 
 
 def evaluate(candidate, audit_file):
@@ -350,7 +398,7 @@ def evaluate(candidate, audit_file):
             if o["risk"] and o["area"] == "formatting" and o["id"] not in reviewed:
                 errors.append(f"layout_review: observed layout risk {o['id']} ({o['text']}) is not reviewed")
 
-    for s in strings(audit):
+    for s in assertions(audit):
         for pattern, what in UNIVERSAL:
             if re.search(pattern, s, re.I):
                 errors.append(f"{what} is not supportable, so it can't be in the audit: {s.strip()[:90]!r}")
@@ -404,13 +452,12 @@ def main():
     ap.add_argument("file")
     a = ap.parse_args()
     if a.command == "scan":
-        cv = Path(a.file) if Path(a.file).is_absolute() or Path(a.file).exists() else Path(a.candidate) / a.file
-        obs, _, _ = scan(cv)
+        obs, _, _ = scan(locate(a.candidate, a.file, "CV"))
         print(f"[observed] {DISCLAIMER}")
         for o in obs:
             print(f"[{'risk' if o['risk'] else 'info'}] {o['id']} ({o['area']}): {o['text']}")
         return 0
-    verdict, errors, audit, obs = evaluate(a.candidate, a.file)
+    verdict, errors, audit, obs = evaluate(a.candidate, locate(a.candidate, a.file, "audit"))
     for e in errors:
         print(f"[error] {e}")
     if verdict != INVALID:

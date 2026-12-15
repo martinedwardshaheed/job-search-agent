@@ -209,3 +209,68 @@ def test_a_figure_the_candidate_gave_may_be_used(aud):
     a["findings"][3] |= {"decision": "accepted", "answer": "About 12, confirmed by my manager",
                          "proposed_change": "Maintained the RAID log for 12 projects."}
     assert check(aud, a)[0] == 10                               # valid: other findings still open
+
+
+# ---- review of PR #24 -------------------------------------------------------------
+
+def run_in(cwd, *args):
+    import subprocess
+    import sys
+    from conftest import REPO
+    r = subprocess.run([sys.executable, str(REPO / T), *map(str, args)], cwd=cwd, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    return r.returncode, r.stdout + r.stderr
+
+
+def test_the_documented_relative_commands_work_from_the_repository(aud, tmp_path):
+    from conftest import REPO
+    check(aud, weak_audit())                                        # writes <candidate>/cv/audit.yaml
+    code, out = run_in(REPO, "check", aud, "cv/audit.yaml")         # as onboarding step 6 says
+    assert code == 10 and "VERDICT: OPEN" in out, out
+    code, out = run_in(REPO, "scan", aud, "inputs/weak_cv.docx")
+    assert code == 0 and "docx_tables" in out, out
+    # a different file at the same relative path in the working directory is refused
+    (tmp_path / "cv").mkdir()
+    (tmp_path / "cv" / "audit.yaml").write_text("cv: other.docx\n", encoding="utf-8")
+    code, out = run_in(tmp_path, "check", aud, "cv/audit.yaml")
+    assert code != 0 and "ambiguous audit path" in out, out
+
+
+def test_quoting_or_warning_against_a_bad_claim_is_not_making_it(aud):
+    d = docx.Document(str(aud / "inputs" / "weak_cv.docx"))
+    d.paragraphs[1].text = "Guaranteed interviews. Hard-working professional seeking new opportunities"
+    d.save(str(aud / "inputs" / "weak_cv.docx"))
+    a = weak_audit()
+    a["findings"][0] |= {"quote": "Guaranteed interviews.", "finding": "The opening promises an outcome it can't back.",
+                         "proposed_change": "Remove the unsupported promise and lead with PMO Analyst.",
+                         "rationale": "Remove any wording that guarantees interviews."}
+    a["findings"][6]["rationale"] = "Do not claim that every ATS reads this layout; some parsers skip tables."
+    code, out = check(aud, a)
+    assert code == 10, out
+    # an affirmative claim is still refused, in any sentence
+    for rationale, expect in (("Every ATS reads one column.", "a claim about every ATS"),
+                              ("Clear layout. This guarantees interviews.", "a guarantee"),
+                              ("An ATS won't reject a one-column CV.", "won't reject")):
+        a["findings"][6]["rationale"] = rationale
+        code, out = check(aud, a)
+        assert code == 2 and expect in out, (rationale, out)
+
+
+def dated_cv(path, heading):
+    d = docx.Document()
+    for line in ("Alex Sample Rivera", "alex.sample@example.com | +971 50 000 0000", heading,
+                 "PMO Specialist, Fictional Co, Jan 2020 - Present", "Education",
+                 "BSc, Example University, 2010 - 2014", "Certifications", "PMP, May 2024 - May 2027",
+                 "Skills", "Power BI, Jira"):
+        d.add_paragraph(line)
+    d.save(str(path))
+    return path
+
+
+def test_an_unrecognised_experience_heading_never_reads_education_as_roles(aud):
+    risks, out = scan(aud, dated_cv(aud / "inputs" / "local.docx", "Career appointments"))
+    assert {"section_missing_experience", "dates_unchecked"} <= risks, out
+    assert not risks & {"dates_mixed_formats", "dates_year_only", "dates_gap", "dates_none"}, out
+    # control: the same CV with a recognised heading checks the role dates only
+    risks, out = scan(aud, dated_cv(aud / "inputs" / "known.docx", "Experience"))
+    assert not {r for r in risks if r.startswith("dates_")}, out
