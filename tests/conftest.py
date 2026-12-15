@@ -11,6 +11,14 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 
 
+@pytest.fixture(autouse=True)
+def not_inside_codex(monkeypatch):
+    """Tests run as if outside Codex, even when someone runs them from a Codex session:
+    policy.py treats `approve` differently inside Codex. Tests that need Codex set it."""
+    for k in ("CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID", "CODEX_HOME"):
+        monkeypatch.delenv(k, raising=False)
+
+
 @pytest.fixture
 def cand(tmp_path):
     """A throwaway candidate workspace copied from examples/sample-candidate."""
