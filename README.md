@@ -63,6 +63,10 @@ no assessment is ever taken for you, no CAPTCHA is solved for you, and nothing i
 - **Every CV sentence cites your facts.** A summary sentence or re-worded bullet
   that adds anything your profile doesn't say isn't built until you confirm that
   exact wording.
+- **It keeps itself up to date**, and catches you up on anything new that needs
+  you ([Staying up to date](#staying-up-to-date)).
+- **Each specialist uses the right model**: the strongest for your CV and answers,
+  a lighter one for searching and reports ([Keep the default model](#keep-the-default-model)).
 - **Nothing is sent to an employer without a current fit check.** Before the agents
   upload your CV, type into a form or submit, the CV must have passed its check
   against that exact job posting and still be the same file. If the CV, the
@@ -124,10 +128,37 @@ There are only two places, and the first characters tell you which:
 ### Keep the default model
 
 When Claude Code or Codex asks which model to use, or you see `/model`, **keep the
-default (recommended) option**. The agents don't choose a model of their own: they
-all use the one your session uses. The rules, checks and budgets in this repository
-are built and tested on the default. A cheaper model would also write your CVs and
-answer your screening questions (see [Keeping costs down](#keeping-costs-down)).
+default (recommended) option**. You never need to type `/model`: each specialist
+already picks the right model for its task.
+
+| Specialist | Claude Code | Codex |
+|---|---|---|
+| cv-tailor, application-agent, outreach-agent, interview-coach (your CV, your answers, your messages) | `opus`, the strongest | your default model, reasoning effort **high** |
+| job-scout, pipeline-analyst, career-coach, market-researcher (searching, counting, planning) | `sonnet`, lighter and cheaper | your default model, reasoning effort **medium** |
+
+`opus` and `sonnet` always mean the newest model of that kind, so a new release is
+used without any change here. The main session (the one you type to) keeps the
+model you started with. If Claude Code says a model isn't available on your plan,
+report it ([Reporting a problem](#reporting-a-problem)).
+
+### Staying up to date
+
+This project changes often. You don't need to do anything: at the start of each
+session the agent runs `python tools/update.py start candidate`, which moves your
+copy to the newest version and tells you in a few lines what changed. If a change
+needs something from you (for example the CV audit, for someone who onboarded before
+it existed), it lists that as a **catch-up step** and goes through it with you before
+the day's work. Say "later" and it asks again in a week.
+
+- It only ever moves forward cleanly: your `candidate/` folder is never touched, and
+  if you edited the project's own files, it skips the update rather than overwrite them.
+- It waits while an application is half-submitted.
+- To choose: `/guardrails` → "ask before updating" or "stop updating yourself"
+  (setting `updates: auto | ask | off` in `candidate/guardrails.yaml`).
+- To undo the last update: `python tools/update.py rollback candidate`. Updates
+  then wait until you run `python tools/update.py apply candidate`.
+- If you downloaded a ZIP instead of using `git clone`, it can't update itself:
+  download the newest ZIP, or clone it as in [Setup](#2-download-this-repository).
 
 ### Permission prompts
 
@@ -392,10 +423,11 @@ of your CVs, answers or applications**.
   or a recruiter's email open, pasting it is cheaper than an agent finding it.
 
 **Savings that can cost quality (not recommended)**
-- A cheaper model for the whole session (`/model` in Claude Code, `-m`/`/model` in
-  Codex) also runs the agents that tailor your CV and answer screening questions. If
-  you try it, keep it to sweeps and reports, and switch back before documents and
-  applications.
+- Changing the specialists' models. They already use a lighter model where it costs
+  nothing in quality (searching, counting, planning) and the strongest where it
+  matters (your CV, answers and messages). In Codex, a cheaper model for the whole
+  session (`-m`/`/model`) would also run the agents that tailor your CV and answer
+  screening questions.
 - Skipping the inbox check, the review-page check or the follow-up step. These
   exist because expired invitations and wrong uploads cost more than any token.
 
@@ -569,7 +601,7 @@ markets/                  market packs + _TEMPLATE.md
 playbooks/                proven methods: screening, platform quirks, documents,
                           outreach, pipeline maths, assessments & interviews
 templates/                blank profile, guardrails, targets, tracker, lessons, CV settings
-tools/                    build_cv · claims · cv_audit · docx_to_pdf · verify_cv · fit_report · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget
+tools/                    build_cv · claims · cv_audit · docx_to_pdf · verify_cv · fit_report · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget · update
 tools/bench/              mock application site and token benchmarks (docs/BENCHMARKS.md)
 examples/sample-candidate a FICTIONAL candidate for testing and as a worked example
 docs/ORCHESTRATION.md     how the pipeline, gates and loops fit together
@@ -600,6 +632,8 @@ candidate/                YOUR data, created by /onboard, never committed
 | `tracker.py stats` warns about rows with no `furthest_status` | Your tracker predates that column. Run `python tools/tracker.py backfill candidate` to recover each row's furthest stage from the automatic backups. |
 | An application stops with `BLOCK: … fit check is not a current FITS` or `wrong CV` | Working as intended: the CV, the job posting or your profile changed after the CV was checked against the posting, or a different CV file was attached. Ask the agent to check that CV again (`cv-tailor` re-runs `fit_report.py check`). If the verdict is `ASK`, `REVISE CV` or `DO NOT APPLY`, it tells you why. No approval overrides it. |
 | Onboarding's CV audit says `INVALID` | The agent's audit broke a rule (e.g. an invented figure, a missing area, a claim about "every ATS"). The message names it; the agent fixes the audit before you see it. |
+| The session starts with `UPDATE SKIPPED` | Your copy has your own edits to the project's files (not `candidate/`), so it didn't overwrite them. Everything still works on the current version. To get updates again, undo those edits (`git status` shows them) or ask whoever made them. |
+| A catch-up step you don't want today | Say "later": it's snoozed for a week (`python tools/update.py snooze candidate <id>`). |
 | `build_cv.py` says `REFUSED` | Working as intended: a title, bullet or number isn't in `profile.yaml`. Add the verified fact to the profile (with the candidate) or change the variant. |
 
 ### Reporting a problem

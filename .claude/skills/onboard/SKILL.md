@@ -150,6 +150,7 @@ Then go through, and let them change any of:
 - `email.who_sends`: they send (agent drafts) or the agent sends
 - `pauses`: holidays, travel, offer-decision periods (suggest the market's holidays)
 - `custom_rules`: "Any rule of your own the agents must always follow?"
+- `updates`: auto (recommended: newest version at each session start), ask, or off
 
 Read back the final guardrails in plain language and get an explicit "yes".
 Remind them the non-negotiable rules apply in every mode (CLAUDE.md).

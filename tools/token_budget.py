@@ -46,7 +46,7 @@ ALWAYS = {"claude": ["CLAUDE.md", "AGENTS.md"], "codex": ["AGENTS.md"]}
 BUDGETS = {
     "agent:application-agent": 15200,
     "agent:career-coach": 11500,
-    "agent:cv-tailor": 10800,
+    "agent:cv-tailor": 11000,   # +200 in PR #24: the session-start update step (AGENTS.md) and `updates` (guardrails)
     "agent:interview-coach": 9000,
     "agent:job-scout": 11500,
     "agent:market-researcher": 8800,
