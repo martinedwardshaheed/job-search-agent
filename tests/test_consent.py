@@ -144,7 +144,9 @@ def test_codex_cannot_self_approve_from_any_invocation(
     Relative/absolute invocations and a session outside the repo all fail closed."""
     sender, path = MockSender(), email_action(cand)
     env = codex_env(tmp_path, monkeypatch, trusted=trusted)
-    cwd = tmp_path if outside_repo else REPO
+    # The runner's temp directory may be on another Windows drive. Keep the
+    # relative script invocation on the checkout's drive, outside the repo.
+    cwd = REPO.parent if outside_repo else REPO
     script = POLICY if absolute_script else os.path.relpath(POLICY, cwd)
     code, out = run(script, "check", cand, "--action", path, env=env, cwd=cwd)
     assert code == 10
