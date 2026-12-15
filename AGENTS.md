@@ -111,12 +111,12 @@ python tools/policy.py check candidate --action <file> [--dry-run] [--consume on
   again" for it in Codex. The same goes for `halt`, and for `tools/claims.py approve`
   (the candidate confirming a CV claim, below). Only `check` (and `show`) may be
   allowed without a prompt.
-- The approval is bound to the exact action: its id and kind, channel, provider,
-  account, target, query, recipient, text, answers and attachments (their bytes are
-  hashed). Change any of them and `check` asks again. Approving a read never covers
+- The approval is bound to every field of the exact action (`policy.py` `BOUND`) and
+  the bytes of each attachment. Change any of them and `check` asks again. Approving a read never covers
   a search at the same URL.
 - Uploads and typed fields can reach an employer before Submit (autosave), so they
-  are checked like the submit itself.
+  are checked like the submit itself. All three are `BLOCK`ed, approved or not, unless
+  `application` names a current `FITS` fit report for that requisition and its CV is attached.
 - A platform warning → `python tools/policy.py halt candidate --reason "..."`:
   writes stop for the day (rule 7).
 
@@ -172,7 +172,7 @@ browser, never touch tabs you didn't open.
 | CV claims the candidate confirmed (bound to exact wording + facts) | `candidate/cv/claim_reviews.jsonl` |
 | Shortlists and run state | `candidate/queue/`, `candidate/state/` |
 | Tailored documents | `candidate/cv/out/` |
-| CV-to-posting fit checks (bound to posting, profile, variant, CV) | `candidate/cv/fit/` |
+| CV-to-posting fit checks | `candidate/cv/fit/` |
 | Outreach log | `candidate/outreach/` |
 | Candidate-specific lessons | `candidate/lessons.md` |
 | Market knowledge | `markets/*.md` |

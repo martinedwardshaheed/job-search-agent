@@ -42,15 +42,19 @@ Skill: `application-form-filler`.
 3. **Write the action file** `candidate/state/actions/<date>-<company>-apply.json`:
    `{"id", "kind": "submit", "channel", "account": <the candidate's portal login, if any>,
    "target": <apply URL>, "answers": {question: answer}, "attachments": [CV, letter],
-   "reservation_token", "summary"}`. Use this one file, unchanged except for real
-   changes, for every check of this application.
+   "application": {"company", "role_title", "job_url", "application_id", "fit_report":
+   "cv/fit/<key>.yaml", "cv": <the CV it cleared>}, "reservation_token", "summary"}`.
+   Use this one file, unchanged except for real changes, for every check of this application.
+   An emailed application uses the same file with `"phases": ["submit"]`.
 4. **Check before the first keystroke**: `python tools/policy.py check candidate --action <file>`
    (add `--dry-run` if your brief says dry-run).
    - `ASK` → **stop here**. Return "ready to fill and submit" with every answer, the
      files and the action file path. Typing or uploading first would reach the employer
      (autosave) before the candidate approved.
-   - `BLOCK` → don't fill anything. Prepare the fill sheet (`playbooks/browser.md`) and
-     `tracker.py release ... --reason "<why>"`.
+   - `BLOCK` → don't fill anything. A fit-clearance block (no check, `STALE`, `ASK`,
+     `REVISE CV`, `DO NOT APPLY`, wrong CV or requisition) goes back to cv-tailor, never
+     around it: no approval overrides it. Otherwise prepare the fill sheet
+     (`playbooks/browser.md`). Either way `tracker.py release ... --reason "<why>"`.
    - `ALLOW` → continue.
 5. Fill the form. **Before each upload**, re-run `policy.py check` with the same action
    file. If the form shows a question you didn't plan for, or a file changes, update the

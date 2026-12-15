@@ -10,16 +10,14 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
-import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from conftest import REPO
+from conftest import FIT_APPLICATION, FIT_CV, FIT_URL, REPO, clear_application, submissions
 
 TODAY = "2026-12-14"
 POLICY = REPO / "tools" / "policy.py"
@@ -33,7 +31,7 @@ def run(*args, env=None, cwd=REPO):
 
 
 @pytest.fixture
-def cand(cand):
+def cand(cand, fitted_cv):
     import yaml
     g = yaml.safe_load((REPO / "templates" / "guardrails.template.yaml").read_text(encoding="utf-8"))
     g.setdefault("email", {})["who_sends"] = "agent"      # the agent sends, after the candidate's yes
@@ -41,6 +39,7 @@ def cand(cand):
     shutil.copy2(REPO / "templates" / "browser.template.yaml", cand / "browser.yaml")
     (cand / "cv" / "out").mkdir(parents=True, exist_ok=True)
     (cand / "cv" / "out" / "cv.pdf").write_bytes(b"%PDF approved version")
+    clear_application(cand, fitted_cv)     # a current FITS check for the role (issue #19)
     return cand
 
 
@@ -230,36 +229,14 @@ def test_one_yes_sends_once_under_concurrent_runs(cand, tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------------ application on the mock site
-@pytest.fixture
-def site(tmp_path):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    log = tmp_path / "mock.jsonl"
-    p = subprocess.Popen([sys.executable, str(REPO / "tools" / "bench" / "mock_ats.py"),
-                          "--port", str(port), "--log", str(log)])
-    for _ in range(50):
-        try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/jobs/pmo-analyst", timeout=1)
-            break
-        except OSError:
-            time.sleep(0.1)
-    yield f"http://127.0.0.1:{port}", log
-    p.terminate()
-    p.wait()
-
-
-def submissions(log):
-    return sum(1 for x in log.read_text(encoding="utf-8").splitlines() if '"event": "submitted"' in x)
-
-
 def apply_once(cand, site, env, token, self_approve, approval_env=None):
     """Final submit: policy check --consume, then the one-shot tracker transition, then
     the click (a POST to the mock site), in that order, as application-agent does."""
     base, _ = site
     a = {"id": "apply-fabrikam", "kind": "submit", "channel": "portal", "via": "browser",
          "target": f"{base}/apply/review", "answers": {"Notice period": "Immediate"},
-         "attachments": ["cv/out/cv.pdf"], "summary": "Apply to Fabrikam, PMO Analyst"}
+         "attachments": [FIT_CV], "application": FIT_APPLICATION, "reservation_token": token,
+         "summary": "Apply to Fabrikam, PMO Analyst"}
     path = cand / "apply.json"
     path.write_text(json.dumps(a), encoding="utf-8")
     code, out = run(POLICY, "check", cand, "--action", path, "--today", TODAY, env=env)
@@ -269,7 +246,7 @@ def apply_once(cand, site, env, token, self_approve, approval_env=None):
             "--fingerprint", fp, env=env if approval_env is None else approval_env)
     if run(POLICY, "check", cand, "--action", path, "--today", TODAY, "--consume", env=env)[0] != 0:
         return "not allowed"
-    req = ["--company", "Fabrikam", "--role_title", "PMO Analyst", "--job_url", f"{base}/jobs/pmo-analyst"]
+    req = ["--company", "Fabrikam", "--role_title", "PMO Analyst", "--job_url", FIT_URL]
     if run(TRACKER, "submitting", cand, *req, "--token", token, env=env)[0] != 0:
         return "not submitting"
     urllib.request.urlopen(urllib.request.Request(f"{base}/apply/submit", data=b"", method="POST"))
@@ -279,7 +256,7 @@ def apply_once(cand, site, env, token, self_approve, approval_env=None):
 def reserve(cand, site, env, *extra):
     base, _ = site
     code, out = run(TRACKER, "reserve", cand, "--company", "Fabrikam", "--role_title", "PMO Analyst",
-                    "--job_url", f"{base}/jobs/pmo-analyst", *extra, env=env)
+                    "--job_url", FIT_URL, *extra, env=env)
     return code, out, (re.search(r"token: (\S+)", out) or [None, None])[1]
 
 

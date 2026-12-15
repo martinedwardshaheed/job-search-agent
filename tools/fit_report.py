@@ -339,31 +339,39 @@ def cmd_check(a):
     return EXIT[verdict]
 
 
-def cmd_current(a):
-    path = status_path(a.candidate, a.report)
+NO_CHECK = "NO REPORT CHECK"
+
+
+def current(candidate, report_file):
+    """(state, message, report). state is the recorded verdict when every bound file is
+    unchanged and the posting still resolves to exactly one copy; otherwise STALE or
+    NO_CHECK. The application gate (policy.py) and `current` both use this."""
+    path = status_path(candidate, report_file)
     if not path.exists():
-        print(f"NO REPORT CHECK: run fit_report.py check candidate {a.report}")
-        return EXIT[STALE]
-    rec = json.loads(path.read_text(encoding="utf-8"))
+        return NO_CHECK, f"{NO_CHECK}: run fit_report.py check candidate {report_file}", None
     try:
-        rep = load_yaml(a.report)
-        state, hits = postings.find(Path(a.candidate), rep["company"], rep["job_url"],
+        rec = json.loads(path.read_text(encoding="utf-8"))
+        rep = load_yaml(report_file)
+        state, hits = postings.find(Path(candidate), rep["company"], rep["job_url"],
                                     rep.get("application_id") or "")
         if state not in ("found", "fallback") or len(hits) != 1:
-            print(f"STALE: the saved posting for this role is now {state} "
-                  f"({len(hits)} copies match). Check again; it will say what to fix.")
-            return EXIT[STALE]
-        now = bound_files(a.candidate, rep, hits[0], hits[0].read_text(encoding="utf-8"))
-        now["report"] = sha(a.report)
+            return STALE, (f"STALE: the saved posting for this role is now {state} ({len(hits)} copies "
+                           "match). Check again; it will say what to fix."), rep
+        now = bound_files(candidate, rep, hits[0], hits[0].read_text(encoding="utf-8"))
+        now["report"] = sha(report_file)
         now["posting"]["state"] = state
-    except (OSError, KeyError, TypeError):
-        now = None
-    if now != rec["files"]:
-        changed = [k for k in rec["files"] if not now or now.get(k) != rec["files"][k]]
-        print(f"STALE: changed since the check: {', '.join(changed) or 'files missing'}. Check again.")
-        return EXIT[STALE]
-    print(f"CURRENT: {rec['verdict']} (checked {rec['checked_at']})")
-    return EXIT[rec["verdict"]]
+    except (OSError, KeyError, TypeError, ValueError, SystemExit):
+        return STALE, "STALE: a bound file is missing or unreadable. Check again.", None
+    if now != rec.get("files"):
+        changed = [k for k in rec.get("files") or {} if now.get(k) != rec["files"][k]]
+        return STALE, f"STALE: changed since the check: {', '.join(changed) or 'unknown'}. Check again.", rep
+    return rec["verdict"], f"CURRENT: {rec['verdict']} (checked {rec['checked_at']})", rep
+
+
+def cmd_current(a):
+    state, message, _ = current(a.candidate, a.report)
+    print(message)
+    return EXIT.get(state, EXIT[STALE])
 
 
 def main(argv=None):

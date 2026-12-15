@@ -6,17 +6,20 @@ import shutil
 import pytest
 import yaml
 
-from conftest import REPO, run_tool
+from conftest import FIT_CV, REPO, clear_application, run_tool
 
 TODAY = "2026-12-14"
 
 
 @pytest.fixture
-def pol(cand):
+def pol(cand, fitted_cv):
     shutil.copy2(REPO / "templates" / "guardrails.template.yaml", cand / "guardrails.yaml")
     shutil.copy2(REPO / "templates" / "browser.template.yaml", cand / "browser.yaml")
     (cand / "cv" / "out").mkdir(parents=True, exist_ok=True)
     (cand / "cv" / "out" / "cv.pdf").write_bytes(b"%PDF approved version")
+    (cand / "cv" / "out" / "letter.pdf").write_bytes(b"%PDF cover letter")
+    APP.clear()
+    APP.update(clear_application(cand, fitted_cv))    # a current FITS check for this requisition
     return cand
 
 
@@ -54,8 +57,9 @@ def approve(cand, path):
     assert code == 0, out
 
 
+APP = {}     # the fit-cleared application block, filled by the pol fixture
 APPLY = dict(kind="upload", channel="portal", target="https://careers.fabrikam.example/job/1",
-             answers={"Notice": "Immediate"}, attachments=["cv/out/cv.pdf"])
+             answers={"Notice": "Immediate"}, attachments=[FIT_CV, "cv/out/letter.pdf"], application=APP)
 
 
 # ---------------------------------------------------------------- strict mode
@@ -121,8 +125,8 @@ def test_unlisted_phase_defaults_to_ask(pol):
 
 # ---------------------------------------------------------------- zero writes
 WRITES = [
-    dict(kind="submit", channel="portal", target="https://x.example/apply"),
-    dict(kind="upload", channel="portal", target="https://x.example/apply", attachments=["cv/out/cv.pdf"]),
+    dict(kind="submit", channel="portal", target="https://x.example/apply", attachments=[FIT_CV], application=APP),
+    dict(kind="upload", channel="portal", target="https://x.example/apply", attachments=[FIT_CV], application=APP),
     dict(kind="connect", channel="linkedin", recipient="someone"),
     dict(kind="message", channel="linkedin", recipient="someone", content="hi"),
 ]
@@ -179,7 +183,7 @@ def test_approval_is_bound_to_recipient_and_attachment(pol):
     up = action(pol, "u", **APPLY)
     approve(pol, up)
     assert check(pol, up)[0] == 0
-    (pol / "cv" / "out" / "cv.pdf").write_bytes(b"%PDF a different file")   # same name, new bytes
+    (pol / "cv" / "out" / "letter.pdf").write_bytes(b"%PDF a different file")   # same name, new bytes
     code, out = check(pol, up)
     assert code == 10 and "attachments" in out
 
@@ -290,3 +294,30 @@ def test_approve_with_the_shown_fingerprint_allows_the_action(pol):
                          "--fingerprint", fp)
     assert code == 0 and fp in out, out
     assert check(pol, a)[0] == 0
+
+
+# ---------------------------------------------------------------- issue #19: fit clearance
+def test_a_fit_report_outside_the_fit_folder_is_not_clearance(pol):
+    shutil.copy2(pol / "cv" / "fit" / "example_fit.yaml", pol / "elsewhere.yaml")
+    guard(pol, mode="autopilot", approvals={"submit": False})
+    code, out = check(pol, action(pol, "u", **(APPLY | {"application": APP | {"fit_report": "elsewhere.yaml"}})))
+    assert code == 20 and "no fit clearance" in out, out
+    assert check(pol, action(pol, "u", **APPLY))[0] == 0
+
+
+def test_an_emailed_application_needs_clearance_too(pol):
+    guard(pol, mode="autopilot", email={"who_sends": "agent"},
+          approvals={"submit": False, "email_send": False})
+    mail = dict(kind="email", channel="email", recipient="careers@fabrikam.example", content="Please find my CV.",
+                attachments=[FIT_CV], phases=["submit"])
+    code, out = check(pol, action(pol, "m", **mail))
+    assert code == 20 and "no fit clearance" in out, out
+    assert check(pol, action(pol, "m", **(mail | {"application": APP})))[0] == 0
+    (pol / "cv" / "fit" / "example_fit.status.json").unlink()
+    code, out = check(pol, action(pol, "m", **(mail | {"application": APP})))
+    assert code == 20 and "NO REPORT CHECK" in out, out
+
+
+def test_messages_without_an_application_are_unchanged(pol):
+    guard(pol, approvals={"outreach_connect": False})
+    assert check(pol, action(pol, "c", kind="connect", channel="linkedin", recipient="x"))[0] == 0

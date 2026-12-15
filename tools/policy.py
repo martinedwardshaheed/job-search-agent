@@ -18,8 +18,30 @@ LinkedIn or job-board search). Describe the action in a small JSON file:
     "content": "",                             # exact message text, if any
     "answers": {"Notice period": "Immediate"}, # exact form answers, if any
     "attachments": ["candidate/cv/out/X.pdf"], # exact files, if any (hashed)
+    "application": {                           # field writes, uploads, submits (and emailed
+      "company": "Fabrikam",                   #   applications, "phases": ["submit"])
+      "role_title": "PMO Analyst",
+      "job_url": "https://careers.example.com/job/123",
+      "application_id": "",
+      "fit_report": "cv/fit/fabrikam_pmo.yaml",
+      "cv": "cv/out/X.pdf"
+    },
+    "reservation_token": "<from tracker.py reserve>",
     "summary": "Apply to Fabrikam, PMO Analyst"
   }
+
+Fit clearance (issue #19). An application write is BLOCKed, whatever was approved,
+unless `fit_report.py current` would say FITS for the report in `application` (report,
+saved posting, profile, variant and CV unchanged, posting not ambiguous), the report is
+for the same company, job URL and requisition ID, `application.cv` is the CV it cleared
+and is among the attachments of every application write but a field write (the
+submit, an upload, an emailed application), and the `reservation_token`, if given, is
+a live reservation for the same requisition.
+
+Paths in an action name one file each: absolute, or relative to the candidate folder
+(cv/out/X.pdf) or to the working directory (candidate/cv/out/X.pdf from the repo). A
+relative path that names two different files is refused. The bytes hashed for an
+approval are the file the fit check cleared.
 
   python tools/policy.py check   <candidate_dir> --action a.json [--dry-run] [--today YYYY-MM-DD] [--consume]
   python tools/policy.py approve <candidate_dir> --action a.json --fingerprint <from check>
@@ -36,7 +58,7 @@ LinkedIn or job-board search). Describe the action in a small JSON file:
 
 An approval is bound to a fingerprint of the action's id and kind, the phase(s),
 channel, provider (via), account, target, query, recipient, content, answers and
-the bytes of every attachment. Change any of them and the approval no
+the bytes of every attachment, and the application block. Change any of them and the approval no
 longer matches: `check` says what changed and asks again. Approvals expire at the
 end of the day they were given. `--consume` (use it on the final submit/send)
 marks the approval used so it can't be replayed.
@@ -69,7 +91,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import candidate_paths, file_lock, load_yaml  # noqa: E402
+from common import candidate_paths, file_lock, load_yaml, norm  # noqa: E402
+import fit_report  # noqa: E402
+import tracker  # noqa: E402
 
 ALLOW, ASK, BLOCK = "ALLOW", "ASK", "BLOCK"
 EXIT = {ALLOW: 0, ASK: 10, BLOCK: 20}
@@ -97,7 +121,9 @@ MESSAGE_KINDS = {"message", "email", "follow_up"}
 # different actions, even at the same URL (a read is not a search; another query,
 # account or provider is another action).
 BOUND = ("id", "kind", "phases", "channel", "via", "account", "logged_in", "target", "query",
-         "recipient", "content", "answers", "attachments")
+         "recipient", "content", "answers", "attachments", "application")
+# The application fields an approval and the fit clearance are bound to.
+APPLICATION = ("company", "role_title", "job_url", "application_id", "fit_report", "cv")
 
 
 class PolicyError(Exception):
@@ -124,13 +150,28 @@ def is_write(action):
     return KINDS[action["kind"]][1]
 
 
-def file_digest(path, root):
+def action_file(path, root, what="attachment"):
+    """The one file an action path names. Every path in an action (attachments,
+    application.cv, application.fit_report) is resolved here, so the bytes that are
+    hashed are the file that is cleared. Absolute: that file. Relative: against the
+    candidate folder (cv/out/X.pdf) or the working directory (candidate/cv/out/X.pdf
+    from the repository). If both exist and are different files, it is refused."""
     p = Path(path)
-    if not p.is_absolute() and not p.exists():
-        p = Path(root) / path
-    if not p.exists():
-        raise PolicyError(f"attachment not found: {path}")
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+    if p.is_absolute():
+        hits = [p] if p.is_file() else []
+    else:
+        hits = [q.resolve() for q in (Path(root) / p, Path.cwd() / p) if q.is_file()]
+    if not hits:
+        raise PolicyError(f"{what} not found: {path}")
+    if any(h.resolve() != hits[0].resolve() for h in hits[1:]):
+        raise PolicyError(f"ambiguous {what} path {path}: it names {hits[0]} in the candidate folder and "
+                          f"{hits[1]} in the working directory. Use a path inside the candidate folder "
+                          "(cv/out/...) or an absolute path.")
+    return hits[0].resolve()
+
+
+def file_digest(path, root):
+    return hashlib.sha256(action_file(path, root).read_bytes()).hexdigest()
 
 
 def payload(action, root):
@@ -149,7 +190,74 @@ def payload(action, root):
         "content": action.get("content") or "",
         "answers": action.get("answers") or {},
         "attachments": sorted([str(a), file_digest(a, root)] for a in action.get("attachments") or []),
+        **({"application": {k: str(app.get(k) or "") for k in APPLICATION}}
+           if isinstance(app := action.get("application"), dict) else {}),
     }
+
+
+def applies(action):
+    """Field writes, uploads and submits on an application, and anything declaring the
+    submit phase (an emailed application) or carrying an `application` block."""
+    return "submit" in phases_for(action) or "application" in action
+
+
+def fit_clearance(root, action):
+    """None when this application write is cleared; otherwise why it is blocked.
+
+    Clearance is a FITS result from `fit_report.py check` that is still current
+    (report, saved posting, profile, variant and CV unchanged; the posting still
+    resolves to one copy), for the same requisition as the action, the same CV the
+    action attaches, and the same requisition as its reservation."""
+    app = action.get("application")
+    if not isinstance(app, dict) or not str(app.get("fit_report") or "").strip() or not str(app.get("cv") or "").strip():
+        return ("no fit clearance: an application action needs \"application\": {company, role_title, "
+                "job_url, application_id, fit_report, cv}, naming the checked fit report and the CV it cleared.")
+    fit_dir = (Path(root) / "cv" / "fit").resolve()
+    try:
+        report = action_file(app["fit_report"], root, "fit report")
+    except PolicyError as e:
+        return f"no fit clearance: {e}."
+    if report.parent != fit_dir or report.suffix not in (".yaml", ".yml"):
+        return f"no fit clearance: the fit report must be a .yaml file in {fit_dir}, not {app['fit_report']}."
+    state, message, rep = fit_report.current(root, report)
+    if state != fit_report.FITS:
+        why = {fit_report.REVISE: "revise the CV, rebuild it and check again",
+               fit_report.ASK: "the candidate must answer the open question first, then check again",
+               fit_report.NO: "the candidate does not meet a mandatory requirement: do not apply",
+               }.get(state, "check the fit report again before applying")
+        return f"fit check is not a current FITS ({message.splitlines()[0]}): {why}."
+    if not isinstance(rep, dict):
+        return "fit check unreadable: check the fit report again before applying."
+    for field, same in (("company", lambda a, b: norm(a) == norm(b)),
+                        ("job_url", lambda a, b: tracker.canonical_url(a) == tracker.canonical_url(b)),
+                        ("application_id", lambda a, b: norm(a) == norm(b))):
+        a_val, r_val = str(app.get(field) or ""), str(rep.get(field) or "")
+        if not same(a_val, r_val):
+            return (f"wrong requisition: the action's {field} is {a_val or '(none)'!r} but the cleared fit "
+                    f"report is for {r_val or '(none)'!r}. Use the fit report for this requisition.")
+    cleared_cv = (Path(root) / rep["cv"]).resolve()      # where fit_report.py checked it
+    try:
+        if action_file(app["cv"], root, "application CV") != cleared_cv:
+            return f"wrong CV: the fit check cleared {rep['cv']}, not {app['cv']}."
+        attached = {action_file(a, root) for a in action.get("attachments") or []}
+    except PolicyError as e:
+        return f"wrong CV: {e}."
+    # Every application write but typing into a field sends files: the final submit,
+    # an upload, an emailed application. The cleared CV must be among them.
+    if action.get("kind") != "field_write" or action.get("attachments"):
+        if cleared_cv not in attached:
+            return (f"wrong CV: the cleared CV {rep['cv']} is not among the attachments "
+                    f"({', '.join(map(str, action.get('attachments') or [])) or 'none'}).")
+    token = str(action.get("reservation_token") or "").strip()
+    if token:
+        mine = [x for x in tracker.live_attempts(root) if x.get("token") == token]
+        if not mine:
+            return "reservation not found: no live reservation has this reservation_token. Reserve again."
+        row = {k: str(app.get(k) or "") for k in ("company", "role_title", "job_url", "application_id")}
+        if tracker.relation(row, mine[0]) != "same":
+            return (f"wrong requisition: the reservation is for {tracker.describe(mine[0])}, "
+                    f"not this application.")
+    return None
 
 
 def fingerprint(bound):
@@ -269,6 +377,10 @@ def decide(root, action, today, dry_run=False):
             return BLOCK, ["email.who_sends is 'candidate': draft the email; the candidate sends it."], bound
         if channel == "linkedin" and (g.get("linkedin") or {}).get("access") == "none":
             return BLOCK, ["linkedin.access is 'none': drafts only."], bound
+        if applies(action):
+            problem = fit_clearance(root, action)
+            if problem:
+                return BLOCK, [problem], bound
     elif logged_in and engine == "manual" and via == "browser":
         return BLOCK, ["manual mode: no logged-in browsing. Use public pages, a connector, "
                        "or ask the candidate to paste it."], bound
@@ -305,7 +417,7 @@ def decide(root, action, today, dry_run=False):
         elif last.get("used"):
             reasons.append("the earlier approval was already used")
         else:
-            changed = [k for k in BOUND if last.get("payload", {}).get(k) != bound[k]]
+            changed = [k for k in BOUND if last.get("payload", {}).get(k) != bound.get(k)]
             reasons.append("CHANGED since the candidate approved it: " + ", ".join(changed)
                            + ". Show the new payload and ask again.")
     return ASK, reasons, bound

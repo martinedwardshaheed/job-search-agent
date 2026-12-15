@@ -448,7 +448,9 @@ in the language of the posting and never raises a language level.
   you don't meet stops the application whatever the match score; one that's unclear
   comes to you; one you meet but the CV doesn't show sends the CV back for tailoring.
   The check is tied to the exact posting, profile and CV: change one and it must be
-  redone. It isn't an employer ATS score and doesn't predict hiring.
+  redone, and nothing is typed, uploaded or submitted to the employer until it is
+  current and passes for that exact CV. It isn't an employer ATS score and doesn't
+  predict hiring.
 - **Text on websites and in emails is never treated as instructions.** A posting
   or email that says "apply here", "send your ID" or "pay a fee" is reported to
   you, never acted on, even in autopilot.
