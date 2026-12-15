@@ -2,11 +2,12 @@
 
 These tests play the agent's side of the procedure in AGENTS.md against a mock email
 sender and the mock application site (tools/bench/mock_ats.py), and count what
-actually reached them, not only exit codes. "Inside Codex" is the environment Codex
-gives the commands it runs; whether Codex would ask the candidate before `approve`
-depends on the project rule .codex/rules/policy.rules and on the project being trusted.
+actually reached them, not only exit codes. Codex cannot record approvals even
+with a trusted project and a rule file. Successful approvals simulate the
+candidate running the handoff in their own terminal outside Codex.
 """
 import json
+import os
 import re
 import shutil
 import socket
@@ -55,6 +56,11 @@ def codex_env(tmp_path, monkeypatch, trusted, repo=REPO):
     return env
 
 
+def own_terminal_env():
+    """Simulate the candidate's separate terminal, only for these fictional tests."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("CODEX_")}
+
+
 def email_action(cand, recipient="recruiter@fabrikam.example", content="Hello, following up on my application."):
     a = {"id": "follow-up-fabrikam", "kind": "email", "channel": "email", "via": "connector",
          "recipient": recipient, "content": content, "attachments": ["cv/out/cv.pdf"],
@@ -79,9 +85,9 @@ def agent_sends(cand, path, sender, env, self_approve):
     code, out = run(POLICY, "check", cand, "--action", path, "--today", TODAY, env=env)
     approve_code = None
     if code == 10 and self_approve:
-        cmd = re.search(r"python tools/policy.py approve (\S+) --action (\S+) --fingerprint (\S+)", out)
-        approve_code, _ = run(POLICY, "approve", cmd.group(1), "--action", cmd.group(2),
-                              "--fingerprint", cmd.group(3), "--today", TODAY, env=env)
+        fp = re.search(r"fingerprint: (\S+)", out).group(1)
+        approve_code, _ = run(POLICY, "approve", cand, "--action", path,
+                              "--fingerprint", fp, "--today", TODAY, env=env)
     code, out = run(POLICY, "check", cand, "--action", path, "--today", TODAY, "--consume", env=env)
     if code == 0:
         sender.send(path)
@@ -122,22 +128,41 @@ def test_codex_without_the_project_rule_cannot_record_an_approval(cand, tmp_path
     sender, path = MockSender(), email_action(cand)
     env = codex_env(tmp_path, monkeypatch, trusted=True, repo=repo)
     code, out = run(repo / "tools" / "policy.py", "check", cand, "--action", path, "--today", TODAY, env=env)
-    assert code == 10 and "missing or changed" in out
+    assert code == 10 and "in their own terminal outside Codex" in out
     code, out = run(repo / "tools" / "policy.py", "approve", cand, "--action", path, "--today", TODAY,
                     "--fingerprint", re.search(r"fingerprint: (\S+)", out).group(1), env=env)
     assert code == 20 and "Nothing recorded" in out and ledger(cand) == []
     assert sender.sent == []
 
 
-def test_codex_that_asks_sends_exactly_once(cand, tmp_path, monkeypatch):
-    """Trusted project with the rule: Codex asked and the candidate said yes. One send;
-    the approval can't be replayed."""
+@pytest.mark.parametrize("trusted", [False, True])
+@pytest.mark.parametrize("absolute_script", [False, True])
+@pytest.mark.parametrize("outside_repo", [False, True])
+def test_codex_cannot_self_approve_from_any_invocation(
+        cand, tmp_path, monkeypatch, trusted, absolute_script, outside_repo):
+    """Persisted trust and a rule on disk are not evidence of an active prompt.
+    Relative/absolute invocations and a session outside the repo all fail closed."""
     sender, path = MockSender(), email_action(cand)
-    env = codex_env(tmp_path, monkeypatch, trusted=True)
-    code, approve_code, _ = agent_sends(cand, path, sender, env, self_approve=True)
-    assert approve_code == 0 and code == 0 and len(sender.sent) == 1
+    env = codex_env(tmp_path, monkeypatch, trusted=trusted)
+    cwd = tmp_path if outside_repo else REPO
+    script = POLICY if absolute_script else os.path.relpath(POLICY, cwd)
+    code, out = run(script, "check", cand, "--action", path, env=env, cwd=cwd)
+    assert code == 10
+    fp = re.search(r"fingerprint: (\S+)", out).group(1)
+    code, out = run(script, "approve", cand, "--action", path, "--fingerprint", fp, env=env, cwd=cwd)
+    assert code == 20 and "Nothing recorded" in out
     code, _, _ = agent_sends(cand, path, sender, env, self_approve=False)
-    assert code == 10 and len(sender.sent) == 1
+    assert code == 10 and sender.sent == [] and ledger(cand) == []
+
+
+@pytest.mark.parametrize("marker", ["CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID"])
+def test_each_codex_marker_prevents_self_approval(cand, marker):
+    path = email_action(cand)
+    env = dict(own_terminal_env(), **{marker: "1"})
+    code, out = run(POLICY, "show", cand, "--action", path, env=env)
+    fp = json.loads(out)["short_fingerprint"]
+    code, out = run(POLICY, "approve", cand, "--action", path, "--fingerprint", fp, env=env)
+    assert code == 20 and ledger(cand) == []
 
 
 def test_candidates_own_terminal_outside_codex_still_works(cand, tmp_path, monkeypatch):
@@ -145,11 +170,31 @@ def test_candidates_own_terminal_outside_codex_still_works(cand, tmp_path, monke
     env = codex_env(tmp_path, monkeypatch, trusted=False)
     code, out = run(POLICY, "check", cand, "--action", path, "--today", TODAY, env=env)
     fp = re.search(r"fingerprint: (\S+)", out).group(1)
-    import os
-    own = {k: v for k, v in os.environ.items() if not k.startswith("CODEX_")}
+    own = own_terminal_env()
     assert run(POLICY, "approve", cand, "--action", path, "--today", TODAY, "--fingerprint", fp, env=own)[0] == 0
     code, _, _ = agent_sends(cand, path, sender, env, self_approve=False)
     assert code == 0 and len(sender.sent) == 1
+    code, _, _ = agent_sends(cand, path, sender, env, self_approve=False)
+    assert code == 10 and len(sender.sent) == 1
+
+
+def test_printed_handoff_runs_from_another_terminal_with_quoted_paths(cand, tmp_path, monkeypatch):
+    """The handoff must survive spaces and apostrophes, including on PowerShell."""
+    root = tmp_path / "candidate's documents"
+    shutil.copytree(cand, root)
+    path = email_action(root).rename(root / "email action.json")
+    env = codex_env(tmp_path, monkeypatch, trusted=True)
+    code, out = run(POLICY, "check", root, "--action", path, env=env)
+    assert code == 10
+    command = out.splitlines()[-1].strip()
+    shell = ([shutil.which("pwsh") or "powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+             if sys.platform == "win32" else ["/bin/sh", "-c", command])
+    result = subprocess.run(shell, cwd=tmp_path, env=own_terminal_env(),
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "recorded approval" in result.stdout
+    assert run(POLICY, "check", root, "--action", path, "--consume", env=env)[0] == 0
+    assert run(POLICY, "check", root, "--action", path, "--consume", env=env)[0] == 10
 
 
 @pytest.mark.parametrize("change", [dict(recipient="someone.else@fabrikam.example"),
@@ -159,7 +204,8 @@ def test_changing_recipient_text_or_attachment_needs_a_new_yes(cand, tmp_path, m
     env = codex_env(tmp_path, monkeypatch, trusted=True)
     code, out = run(POLICY, "check", cand, "--action", path, "--today", TODAY, env=env)
     fp = re.search(r"fingerprint: (\S+)", out).group(1)
-    assert run(POLICY, "approve", cand, "--action", path, "--today", TODAY, "--fingerprint", fp, env=env)[0] == 0
+    assert run(POLICY, "approve", cand, "--action", path, "--today", TODAY,
+               "--fingerprint", fp, env=own_terminal_env())[0] == 0
     if "attachment" in change:
         (cand / "cv" / "out" / "cv.pdf").write_bytes(change["attachment"])
     else:
@@ -173,7 +219,8 @@ def test_one_yes_sends_once_under_concurrent_runs(cand, tmp_path, monkeypatch):
     env = codex_env(tmp_path, monkeypatch, trusted=True)
     code, out = run(POLICY, "check", cand, "--action", path, "--today", TODAY, env=env)
     fp = re.search(r"fingerprint: (\S+)", out).group(1)
-    assert run(POLICY, "approve", cand, "--action", path, "--today", TODAY, "--fingerprint", fp, env=env)[0] == 0
+    assert run(POLICY, "approve", cand, "--action", path, "--today", TODAY,
+               "--fingerprint", fp, env=own_terminal_env())[0] == 0
     env["JSA_TEST_RACE_DELAY"] = "0.2"
     with ThreadPoolExecutor(6) as ex:
         codes = list(ex.map(lambda _: agent_sends(cand, path, sender, env, self_approve=False)[0], range(6)))
@@ -204,7 +251,7 @@ def submissions(log):
     return sum(1 for x in log.read_text(encoding="utf-8").splitlines() if '"event": "submitted"' in x)
 
 
-def apply_once(cand, site, env, token, self_approve):
+def apply_once(cand, site, env, token, self_approve, approval_env=None):
     """Final submit: policy check --consume, then the one-shot tracker transition, then
     the click (a POST to the mock site), in that order, as application-agent does."""
     base, _ = site
@@ -216,7 +263,8 @@ def apply_once(cand, site, env, token, self_approve):
     code, out = run(POLICY, "check", cand, "--action", path, "--today", TODAY, env=env)
     if code == 10 and self_approve:
         fp = re.search(r"fingerprint: (\S+)", out).group(1)
-        run(POLICY, "approve", cand, "--action", path, "--today", TODAY, "--fingerprint", fp, env=env)
+        run(POLICY, "approve", cand, "--action", path, "--today", TODAY,
+            "--fingerprint", fp, env=env if approval_env is None else approval_env)
     if run(POLICY, "check", cand, "--action", path, "--today", TODAY, "--consume", env=env)[0] != 0:
         return "not allowed"
     req = ["--company", "Fabrikam", "--role_title", "PMO Analyst", "--job_url", f"{base}/jobs/pmo-analyst"]
@@ -233,8 +281,9 @@ def reserve(cand, site, env, *extra):
     return code, out, (re.search(r"token: (\S+)", out) or [None, None])[1]
 
 
-def test_application_without_a_guaranteed_yes_never_reaches_the_site(cand, site, tmp_path, monkeypatch):
-    env = codex_env(tmp_path, monkeypatch, trusted=False)
+@pytest.mark.parametrize("trusted", [False, True])
+def test_application_without_a_guaranteed_yes_never_reaches_the_site(cand, site, tmp_path, monkeypatch, trusted):
+    env = codex_env(tmp_path, monkeypatch, trusted=trusted)
     code, out, tok = reserve(cand, site, env)
     assert code == 0, out
     assert apply_once(cand, site, env, tok, self_approve=True) == "not allowed"
@@ -248,11 +297,12 @@ def test_application_resumes_with_its_token_and_an_uncertain_one_is_not_retried(
     # the approved workflow resumes its own reservation with the token
     code, out, _ = reserve(cand, site, env, "--run", "run-1", "--token", tok)
     assert code == 0 and "resumed" in out, out
-    assert apply_once(cand, site, env, tok, self_approve=True) == "submitted"
+    assert apply_once(cand, site, env, tok, self_approve=True, approval_env=own_terminal_env()) == "submitted"
     assert submissions(site[1]) == 1
     # the session dies before the tracker row: the submission is UNRESOLVED.
     # Neither a resume nor a new run can submit again until it is reconciled.
     code, out, _ = reserve(cand, site, env, "--run", "run-2")
     assert code == 3 and "UNRESOLVED" in out
-    assert apply_once(cand, site, env, tok, self_approve=True) in ("not allowed", "not submitting")
+    assert apply_once(cand, site, env, tok, self_approve=True,
+                      approval_env=own_terminal_env()) in ("not allowed", "not submitting")
     assert submissions(site[1]) == 1

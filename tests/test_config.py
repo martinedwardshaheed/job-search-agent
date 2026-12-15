@@ -222,12 +222,11 @@ def test_runtime_requirements_include_toml_reader_for_310():
 
 
 def test_codex_rule_makes_codex_ask_before_approve_and_halt():
-    """The rule policy.py relies on inside Codex: every common spelling of approve and
+    """The extra prompt rule: the listed relative spellings of approve and
     halt is a "prompt", check and show are not touched. (Verified with
     `codex execpolicy check`; this keeps the file from drifting.)"""
-    import policy
     text = (REPO / ".codex" / "rules" / "policy.rules").read_text(encoding="utf-8")
-    assert all(m in text for m in policy.RULE_MARKERS)
+    assert all(m in text for m in ('"approve"', '"halt"', 'decision = "prompt"'))
     for prog in ('"python"', '"python3"', '"py"', '"./tools/policy.py"', '"-3"'):
         assert prog in text
     assert '"check"' not in text and '"show"' not in text and "allow" not in text.split("prefix_rule", 1)[1]

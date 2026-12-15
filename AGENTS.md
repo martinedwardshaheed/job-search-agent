@@ -198,15 +198,13 @@ mechanics differ:
 When a skill names a Claude-only tool, use the Codex equivalent from this table.
 Never skip a guardrail gate because the tool that would ask is missing: ask in chat.
 
-**`policy.py approve` in Codex:** the rule above holds. Run `approve` as its own
-command, never chained, exactly as `check` printed it, and never add it (or a
-`policy.py` prefix) to Codex's approved/trusted commands or answer its prompt with
-"don't ask again". The project rule `.codex/rules/policy.rules` makes Codex ask the
-candidate before every `approve` and `halt`, whatever its approval setting. Codex
-loads it only when the project is trusted, so inside Codex `approve` refuses unless
-the rule is in place and the project is trusted. Then `check` says so with ASK: show
-the candidate the payload and the `approve` command, and ask them to run it in their
-own terminal outside Codex. Never work around the refusal or the rule.
+**`policy.py approve` in Codex:** always refuses to record an approval inside
+Codex, even in a trusted project. A file cannot prove the current session loaded
+the prompt rule or that the command matched it. Show the candidate the exact
+payload and printed command; the candidate runs it in their own terminal outside
+Codex. Then re-run `check` before proceeding. Never clear Codex environment markers,
+wrap the command or change the policy to bypass this handoff. The project prompt
+rules remain an extra precaution for the command spellings they match.
 
 `.codex/agents/` and the Codex copies of the skills in `.agents/skills/` are
 **generated** from `.claude/` by `python tools/sync_codex.py`. Edit the `.claude/`

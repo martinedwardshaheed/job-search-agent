@@ -48,13 +48,13 @@ list (no `policy.py approve`, `policy.py:*` or `policy.py *` rule in Claude Code
 no auto-approved rule for it in Codex). So the candidate sees and confirms every
 `approve`.
 
-In Codex the prompt comes from the project's rule .codex/rules/policy.rules, which
-makes Codex ask before `approve` or `halt` whatever its approval setting. Codex loads
-project rules only for a trusted project. So inside Codex, `approve` refuses (BLOCK,
-nothing recorded, the action stays pending) unless that rule is in place and the
-project is trusted: otherwise Codex may have run it without asking. The candidate can
-then run the printed `approve` command in their own terminal. Outside Codex (Claude
-Code, or the candidate's own terminal) this check does not apply. It requires `--fingerprint <value>`, the short fingerprint `check` printed
+Inside Codex, `approve` always refuses (BLOCK, nothing recorded). Saved project
+trust and a rule file cannot prove that the current session loaded the rule or
+that this invocation matched it. The candidate runs the printed `approve` command
+in their own terminal outside Codex; the agent then rechecks the pending action.
+Never clear Codex environment markers or wrap the command to bypass this refusal.
+Outside Codex (Claude Code, or the candidate's own terminal) this check does not
+apply. It requires `--fingerprint <value>`, the short fingerprint `check` printed
 with ASK, and refuses a mismatch: the prompt shows which payload is being approved, and
 an action file changed after the candidate saw it is not approved by accident.
 """
@@ -63,7 +63,7 @@ import datetime as dt
 import hashlib
 import json
 import os
-import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -186,11 +186,8 @@ def halted(root, today):
     return f.read_text(encoding="utf-8").strip() if f.exists() else None
 
 
-# ---- Codex: is the candidate's confirmation guaranteed before `approve` runs?
-REPO_ROOT = Path(__file__).resolve().parents[1]
-CODEX_RULES = REPO_ROOT / ".codex" / "rules" / "policy.rules"
+# ---- Codex approvals must be recorded from the candidate's own terminal.
 CODEX_ENV = ("CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID")
-RULE_MARKERS = ('"approve"', '"halt"', 'decision = "prompt"', '"tools/policy.py"')
 
 
 def under_codex(env=None):
@@ -198,48 +195,21 @@ def under_codex(env=None):
     return any(env.get(k) for k in CODEX_ENV)
 
 
-def codex_trusted_projects(env=None):
-    """Folders marked trusted in Codex's config.toml ([projects."<path>"] trust_level = "trusted")."""
-    env = os.environ if env is None else env
-    cfg = Path(env.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
-    try:
-        text = cfg.read_text(encoding="utf-8")
-    except OSError:
-        return []
-    out, current = [], None
-    for line in text.splitlines():
-        line = line.strip()
-        m = re.match(r"""^\[projects\.(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\]$""", line)
-        if m:
-            current = m.group(1).replace("\\\\", "\\") if m.group(1) is not None else m.group(2)
-            continue
-        if line.startswith("["):
-            current = None
-        elif current and re.match(r"""^trust_level\s*=\s*["']trusted["']""", line):
-            out.append(current)
-    return out
-
-
-def codex_confirmation_problem(env=None, repo=REPO_ROOT, rules=CODEX_RULES):
-    """None when Codex is guaranteed to ask the candidate before `approve` runs
-    (or this isn't Codex); otherwise why it isn't."""
+def codex_confirmation_problem(env=None):
+    """Local files cannot attest the active session's rules or a user confirmation."""
     if not under_codex(env):
         return None
-    try:
-        text = Path(rules).read_text(encoding="utf-8")
-    except OSError:
-        text = ""
-    if not all(m in text for m in RULE_MARKERS):
-        return (f"the project rule that makes Codex ask before `approve` ({Path(rules).relative_to(repo)}) "
-                "is missing or changed")
-    here = Path(repo).resolve()
-    for t in codex_trusted_projects(env):
-        try:
-            if here == Path(t).resolve() or Path(t).resolve() in here.parents:
-                return None
-        except OSError:
-            continue
-    return "this project isn't trusted in Codex, so Codex doesn't load its rules and `approve` could run without asking"
+    return "the active Codex session's prompt rules and confirmation cannot be verified"
+
+
+def approval_command(root, action, fp):
+    """A standalone command for PowerShell (Windows) or a POSIX terminal."""
+    def quote(value):
+        value = str(value)
+        return "'" + value.replace("'", "''") + "'" if os.name == "nt" else shlex.quote(value)
+
+    return (f"python {quote(Path(__file__).resolve())} approve {quote(Path(root).resolve())} "
+            f"--action {quote(Path(action).resolve())} --fingerprint {fp}")
 
 
 def ledger_path(root):
@@ -393,9 +363,7 @@ def main():
                     raise PolicyError(
                         f"Codex can't guarantee the candidate confirmed this: {problem}. Nothing recorded; "
                         f"the action stays pending. The candidate approves it in their own terminal, "
-                        f"outside Codex: python tools/policy.py approve {root} --action {a.action} "
-                        f"--fingerprint {a.fingerprint or short_fp(fp)}  (or trusts this project in Codex, "
-                        f"then is asked again)")
+                        f"outside Codex: {approval_command(root, a.action, short_fp(fp))}")
                 if not a.fingerprint:
                     raise PolicyError("approve needs --fingerprint <value>: the fingerprint `check` printed "
                                       "with ASK for the payload the candidate saw")
@@ -436,12 +404,12 @@ def main():
         print(f"fingerprint: {fp}")
         problem = codex_confirmation_problem()
         if problem:
-            print(f"  Codex can't ask the candidate before `approve` here: {problem}.")
+            print(f"  Codex cannot record approvals: {problem}.")
             print("  Show the candidate this payload and ask THEM to run, in their own terminal outside Codex:")
         else:
             print("  Show the candidate this payload. Only on their yes, run as its own command "
                   "(never chained, never allow-listed):")
-        print(f"  python tools/policy.py approve {root} --action {a.action} --fingerprint {fp}")
+        print(f"  {approval_command(root, a.action, fp)}")
     sys.exit(EXIT[verdict])
 
 if __name__ == "__main__":

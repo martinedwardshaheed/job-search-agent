@@ -5,9 +5,10 @@
 # Codex must ask the candidate before running them, whatever its approval setting.
 # With an approval setting that never asks, Codex rejects them instead.
 #
-# tools/policy.py refuses `approve` inside Codex unless this rule is present and the
-# project is trusted. Don't remove or loosen it, and never answer its prompt with
-# "don't ask again".
+# These rules are an extra precaution for matching command spellings only.
+# tools/policy.py always refuses `approve` inside Codex, regardless of trust or
+# whether these rules are loaded. The candidate approves in their own terminal.
+# Don't remove or loosen the rules, or answer a prompt with "don't ask again".
 prefix_rule(
     pattern = [["python", "python3", "py"], ["tools/policy.py", "./tools/policy.py", "tools\\policy.py", ".\\tools\\policy.py"], ["approve", "halt"]],
     decision = "prompt",
