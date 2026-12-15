@@ -204,3 +204,49 @@ def test_path_never_hands_out_a_map_that_fails_the_check(cand, spoil):
     code, out = run_tool(F, "path", cand, "--url", URL)
     assert code == 1 and "UNUSABLE" in out and "read every page as new" in out, out
     assert "alex.sample@example.com" not in out
+
+
+# --- Second review of PR #17 ------------------------------------------------
+
+def save_any(cand, tmp_path, text, req="", title="Programme Coordinator"):
+    f = tmp_path / "any.txt"
+    f.write_text(text, encoding="utf-8")
+    args = [P, "save", cand, "--company", "Fabrikam", "--role_title", title,
+            "--job_url", "https://careers.example.com/apply", "--file", f]
+    return run_tool(*args, *(["--application_id", req] if req else []))
+
+
+def test_a_copy_without_an_id_never_hides_other_requisitions_at_the_url(cand, tmp_path):
+    save_any(cand, tmp_path, "UNIDENTIFIED original requirements\n" + POSTING)
+    save_any(cand, tmp_path, "REQ-A requirements\n" + POSTING, "REQ-A")
+    save_any(cand, tmp_path, "REQ-B requirements\n" + POSTING, "REQ-B")
+    code, out = lookup(cand)
+    assert code == 4 and "AMBIGUOUS" in out and "(no ID)" in out, out
+    code, out = lookup(cand, "REQ-UNKNOWN")
+    assert code == 4 and "AMBIGUOUS" in out, out
+    # Known IDs still resolve exactly.
+    code, out = lookup(cand, "REQ-B")
+    assert code == 0 and "REQ-B requirements" in open(out.split(" (saved")[0], encoding="utf-8").read()
+
+
+def test_the_only_copy_at_a_url_is_used_for_an_unknown_id(cand, tmp_path):
+    save_any(cand, tmp_path, "UNIDENTIFIED original requirements\n" + POSTING)
+    code, out = lookup(cand, "REQ-UNKNOWN")
+    assert code == 0 and "without a requisition ID" in out, out
+
+
+def test_a_corrected_title_updates_the_same_copy(cand, tmp_path):
+    save_any(cand, tmp_path, "OLD posting requirements\n" + POSTING, "REQ-X", title="Analyst")
+    code, out = save_any(cand, tmp_path, "NEW posting requirements\n" + POSTING, "REQ-X",
+                         title="Zonal Coordinator")
+    assert code == 0 and "CHANGED" in out, out
+    code, out = run_tool(P, "path", cand, "--company", "Fabrikam", "--role_title", "Zonal Coordinator",
+                         "--job_url", "https://careers.example.com/apply", "--application_id", "REQ-X")
+    assert code == 0, out
+    doc = open(out.split(" (saved")[0], encoding="utf-8").read()
+    assert "NEW posting requirements" in doc and "Zonal Coordinator" in doc
+    current = [p for p in (cand / "queue" / "postings").glob("*.md") if not p.name.endswith(".previous.md")]
+    assert len(current) == 1
+    # Same text, title corrected again: the header follows, nothing else changes.
+    code, out = save_any(cand, tmp_path, "NEW posting requirements\n" + POSTING, "REQ-X", title="Coordinator")
+    assert code == 0 and "title updated" in out, out
