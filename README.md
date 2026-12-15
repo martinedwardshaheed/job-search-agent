@@ -261,6 +261,13 @@ of your CVs, answers or applications**.
   line per person, ~10× smaller on 150 messages). They open the full record of a
   company or person only when they act on it, and duplicate checks use the same
   rules as before ([benchmarks](docs/BENCHMARKS.md)).
+- **Work the browser already did.** The scout saves each shortlisted posting once
+  (`postings.py`), and the CV and interview agents read that copy instead of opening
+  the page again; it also survives the employer taking the posting down. After an
+  application, the agent keeps a map of that site's form (`form_map.py`: pages,
+  field labels, where errors appear; never answers or personal data, which `check`
+  refuses). The map is only a guide: every page is still read whole and filled field
+  by field, and the page wins. These savings are not measured.
 - **Repeated rounds.** Each round (a `/loop` firing in Claude Code, a run or an
   automation in Codex) re-reads your state and may start agents.
 
@@ -452,7 +459,7 @@ markets/                  market packs + _TEMPLATE.md
 playbooks/                proven methods: screening, platform quirks, documents,
                           outreach, pipeline maths, assessments & interviews
 templates/                blank profile, guardrails, targets, tracker, lessons, CV settings
-tools/                    build_cv · docx_to_pdf · verify_cv · tracker · policy · outreach_log · browser_setup · init_candidate · selftest · token_budget
+tools/                    build_cv · docx_to_pdf · verify_cv · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget
 tools/bench/              mock application site and token benchmarks (docs/BENCHMARKS.md)
 examples/sample-candidate a FICTIONAL candidate for testing and as a worked example
 docs/ORCHESTRATION.md     how the pipeline, gates and loops fit together

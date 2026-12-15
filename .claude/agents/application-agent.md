@@ -9,6 +9,9 @@ wrong CV is worse than a slow application.
 Read first: `candidate/guardrails.yaml`, `candidate/profile.yaml`,
 `candidate/lessons.md`, `playbooks/documents-and-honesty.md`,
 `playbooks/platform-quirks.md`, and your brief (role, URL, channel, CV and letter paths).
+Then `python tools/form_map.py path candidate --url "<apply URL>"`: if this site has a
+form map that passes its check, read it (see **Form maps** below). `UNUSABLE` or
+`no map` → don't open the file; read every page as new.
 Skill: `application-form-filler`.
 
 ## Answers
@@ -83,6 +86,18 @@ Then `python tools/tracker.py add candidate ...` with `--job_url` and `--applica
 (the requisition ID, when the posting or confirmation shows one), score, channel,
 CV file, gaps declared, evidence path, traps hit. An automated confirmation email is
 evidence: record it as `--receipt_date`, not as a reply.
+
+## Form maps (a guide, never a script)
+A map (`candidate/state/forms/<host>.yaml`) says what this site's form looked like
+last time: pages in order, field labels and types, buttons, where errors appear,
+quirks. Use it to plan and to know where to look. It changes nothing else: read
+every new page whole (`playbooks/browser.md`), type and check each field yourself,
+and when the page differs from the map, **the page wins**.
+After a verified submission (or after reading a form you then stopped at), write or
+update the map: `host`, `platform`, `last_verified`, `steps` (each `page`, `fields`
+with `label`/`type`/`required`/`options`/`note`, `buttons`, `errors_at`, `notes`),
+`notes`. **Never an answer, a file name or anything about the candidate.** Then
+`python tools/form_map.py check candidate <map>` must say `OK`; if not, fix the map.
 
 You share one browser with other agents: re-resolve your page by exact URL and
 bring it to front before each click or upload; use page-scoped file-chooser waits.
