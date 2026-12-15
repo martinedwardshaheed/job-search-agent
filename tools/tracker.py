@@ -10,6 +10,8 @@
   python tools/tracker.py classify <candidate_dir> --match "..." --as receipt|reply   (legacy 'acknowledged' rows)
   python tools/tracker.py due    <candidate_dir> [--today YYYY-MM-DD]
   python tools/tracker.py stats  <candidate_dir>
+  python tools/tracker.py seen   <candidate_dir>                 (one short line per application: for screening)
+  python tools/tracker.py seen   <candidate_dir> --company X [--role_title Y] [--job_url URL] [--application_id ID]
   python tools/tracker.py backup <candidate_dir> [--label why]
   python tools/tracker.py backfill <candidate_dir>   (fill an empty furthest_status from the backups)
 
@@ -439,6 +441,57 @@ def unresolved_banner(c):
             print(f"  {describe(a)}  (submit started {a.get('submitting_at')})")
 
 
+# ---------------------------------------------------------------- screening
+def short(row):
+    ident = row.get("application_id") or canonical_url(row.get("job_url")) or "no id/url"
+    when = row.get("date_applied") or row.get("status_date") or ""
+    return f"{row.get('company')} | {row.get('role_title')} | {row.get('status') or '?'} | {when} | {ident}"
+
+
+def cmd_seen(c, extra):
+    """What the scout needs to never re-surface a role, without reading every column
+    of the tracker. Without --company: every application and live attempt, one short
+    line each. With --company (and a URL, ID or title): the same identity rules as
+    `reserve`, so SAME and POSSIBLE DUPLICATE mean exactly what they mean there.
+    Exit 3 when the role is SAME or POSSIBLE DUPLICATE, else 0."""
+    # One consistent view: `add` writes the row and closes the attempt under this lock,
+    # so reading them apart could see neither and say NEW. Released before any output.
+    with tracker_lock(c):
+        rows = read(candidate_paths(c)["tracker"])
+        live = live_attempts(c)
+    want = parse_fields(extra) if extra else {}
+    if not want:
+        print(f"tracker: {len(rows)} application(s); attempts in flight: {len(live)}")
+        print("company | role | status | date | requisition id or job URL")
+        for r in sorted(rows, key=lambda r: (norm(r.get("company", "")), r.get("date_applied", ""))):
+            print("  " + short(r))
+        for a in live:
+            print(f"  {a.get('company')} | {a.get('role_title')} | ATTEMPT {a.get('state')} | "
+                  f"{a.get('reserved_at', '')[:10]} | {a.get('application_id') or canonical_url(a.get('job_url'))}")
+        return
+    if not want.get("company"):
+        sys.exit("--company is required (add --job_url, --application_id or --role_title to check one role)")
+    row = ident_row(want, need_strong=False)
+    company = [r for r in rows if norm(r.get("company", "")) == norm(row["company"])]
+    same = [r for r in rows if relation(row, r) == "same"] + [a for a in live if relation(row, a) == "same"]
+    amb = [] if not row["role_title"] else \
+        [r for r in rows if relation(row, r) == "ambiguous"] + [a for a in live if relation(row, a) == "ambiguous"]
+    if not (row["job_url"] or row["application_id"] or row["role_title"]):
+        same, amb = [], []                     # company only: just list what we have there
+    for r in same:
+        print("SAME: " + short(r))
+    for r in amb:
+        print("POSSIBLE DUPLICATE (same company and title, nothing tells them apart): " + short(r))
+    others = [r for r in company if r not in same and r not in amb]
+    if others:
+        print(f"other applications at {row['company']}: {len(others)}")
+        for r in others:
+            print("  " + short(r))
+    if not (same or amb):
+        print("NEW: not in the tracker or in flight" + ("" if company else f" (nothing at {row['company']} yet)"))
+    sys.exit(3 if same or amb else 0)
+
+
 # ---------------------------------------------------------------- rows
 def cmd_add(c, extra, distinct=False):
     p = candidate_paths(c)["tracker"]
@@ -701,7 +754,7 @@ def cmd_backfill(c):
 
 
 COMMANDS = ["reserve", "submitting", "release", "attempts", "add", "update", "classify",
-            "due", "stats", "backup", "backfill"]
+            "due", "stats", "seen", "backup", "backfill"]
 
 
 def main():
@@ -732,6 +785,8 @@ def main():
         cmd_due(c, a.today)
     elif a.command == "stats":
         cmd_stats(c)
+    elif a.command == "seen":
+        cmd_seen(c, extra)
     else:
         # Every other command changes the tracker or an attempt: one writer at a time,
         # so a row written by one run can't be lost to another run's read-modify-write.

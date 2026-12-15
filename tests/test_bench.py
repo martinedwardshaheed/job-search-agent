@@ -78,6 +78,13 @@ def test_a_run_that_did_not_finish_is_flagged_even_if_every_run_matches():
     assert "must be exactly 1" in " ".join(codex_bench.incomplete(dict(done, submissions=2)))
 
 
+def test_summaries_give_the_same_answers_and_are_smaller():
+    from conftest import run_tool
+    code, out = run_tool("tools/bench/summaries.py", "--rows", "40", "--sends", "30")
+    assert code == 0, out
+    assert "same answers: yes" in out
+
+
 EXP = codex_bench.expected()
 CV = codex_bench.BENCH_CV_SHA
 

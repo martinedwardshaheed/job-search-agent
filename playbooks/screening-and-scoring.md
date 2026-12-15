@@ -84,5 +84,7 @@ beat ten padded ones.
 - Prefer sources that index only live requisitions (ATS-native search such as
   `jobs.workable.com`) over aggregators. See the market pack for the ranked list.
 - Check `companies.target` career portals directly each run. They post before the boards.
-- Deduplicate against `tracker.csv` by company + role + requisition ID. A repost
-  under a new title is still a duplicate.
+- Deduplicate against the tracker by company + role + requisition ID with
+  `python tools/tracker.py seen candidate --company ... --role_title ... --job_url ...`
+  (the same identity rules as `reserve`). A repost under a new title is still a
+  duplicate: the command lists the company's other applications to compare.

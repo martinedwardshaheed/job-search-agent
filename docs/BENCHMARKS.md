@@ -181,6 +181,30 @@ documented command. In the second comparison the base made three snapshot
 calls and the head made nine. These pairs verify the benchmark workflow.
 They do not establish a consistent Codex token saving.
 
+## 3. Summaries of the files that grow (`tools/bench/summaries.py`)
+
+The tracker and the outreach log grow every week. job-scout reads `tracker.py seen`
+instead of `tracker.csv`, and outreach-agent reads `outreach_log.py index` instead of
+every log file. No model, free:
+
+```bash
+python tools/bench/summaries.py --rows 200 --sends 150
+```
+
+Result (2026-12-14), on generated files filled the way the agents fill them:
+
+| Read | Before | After | Smaller |
+|---|---|---|---|
+| tracker, 200 applications | 16,959 | 3,393 | 5.0× |
+| outreach log, 150 sends to 90 people | 14,143 | 1,338 | 10.6× |
+
+Same answers: every application is listed and each one checked comes back `SAME`
+(the identity rules `reserve` uses), a new role comes back `NEW`, every person is in
+the index with the right number of sends, and a lookup returns exactly that person's
+files. The same commands run in Claude Code and Codex, so the reduction is the same
+in both; the page-reading benchmark (1) is unchanged by this. Measured Codex usage
+(2): not yet run.
+
 ## For later token changes
 
 Re-run both benchmarks for every change to how agents read pages, files or
