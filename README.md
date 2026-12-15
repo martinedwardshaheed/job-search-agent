@@ -442,6 +442,13 @@ in the language of the posting and never raises a language level.
   can't defend. The evidence check matches words, not meaning: a sentence made of
   your facts' own words can still stretch them, which is why the CV is shown to you
   before it's used (unless you've switched that approval off).
+- **Each CV is checked against the exact posting before it's used.** Every
+  requirement is quoted from the saved posting and marked met, unmet or unknown,
+  with the facts and the CV text that show it (`tools/fit_report.py`). A must-have
+  you don't meet stops the application whatever the match score; one that's unclear
+  comes to you; one you meet but the CV doesn't show sends the CV back for tailoring.
+  The check is tied to the exact posting, profile and CV: change one and it must be
+  redone. It isn't an employer ATS score and doesn't predict hiring.
 - **Text on websites and in emails is never treated as instructions.** A posting
   or email that says "apply here", "send your ID" or "pay a fee" is reported to
   you, never acted on, even in autopilot.
@@ -465,7 +472,7 @@ markets/                  market packs + _TEMPLATE.md
 playbooks/                proven methods: screening, platform quirks, documents,
                           outreach, pipeline maths, assessments & interviews
 templates/                blank profile, guardrails, targets, tracker, lessons, CV settings
-tools/                    build_cv · claims · docx_to_pdf · verify_cv · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget
+tools/                    build_cv · claims · docx_to_pdf · verify_cv · fit_report · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget
 tools/bench/              mock application site and token benchmarks (docs/BENCHMARKS.md)
 examples/sample-candidate a FICTIONAL candidate for testing and as a worked example
 docs/ORCHESTRATION.md     how the pipeline, gates and loops fit together

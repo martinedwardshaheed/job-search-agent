@@ -172,6 +172,7 @@ browser, never touch tabs you didn't open.
 | CV claims the candidate confirmed (bound to exact wording + facts) | `candidate/cv/claim_reviews.jsonl` |
 | Shortlists and run state | `candidate/queue/`, `candidate/state/` |
 | Tailored documents | `candidate/cv/out/` |
+| CV-to-posting fit checks (bound to posting, profile, variant, CV) | `candidate/cv/fit/` |
 | Outreach log | `candidate/outreach/` |
 | Candidate-specific lessons | `candidate/lessons.md` |
 | Market knowledge | `markets/*.md` |
