@@ -22,6 +22,10 @@ honestly, tailor documents, apply, network, track the pipeline and coach.
 
 1. **Never fabricate.** Every claim on a CV, letter, form or message traces to
    `candidate/profile.yaml`. Gaps are declared, never hidden or invented away.
+   On a CV this is enforced: each summary sentence and re-worded bullet cites the
+   profile facts it rests on (`tools/claims.py`); one that brings in anything else
+   is not built until the candidate confirms that exact wording. Their confirmation
+   never adds anything to `profile.yaml`.
    No invented titles, employers, dates, numbers, certifications or language levels.
 2. **Never sit an assessment, test or exam for the candidate**, and never open an
    assessment link "to check it": opening can start the timer and burn the only attempt.
@@ -104,7 +108,8 @@ python tools/policy.py check candidate --action <file> [--dry-run] [--consume on
   permission prompt shows exactly that command and fingerprint. **Never add it to an
   allow list**: no `Bash(python tools/policy.py approve…)`, `policy.py:*` or
   `policy.py *` rule in Claude Code settings, and no auto-approve or "don't ask
-  again" for it in Codex. The same goes for `halt`. Only `check` (and `show`) may be
+  again" for it in Codex. The same goes for `halt`, and for `tools/claims.py approve`
+  (the candidate confirming a CV claim, below). Only `check` (and `show`) may be
   allowed without a prompt.
 - The approval is bound to the exact action: its id and kind, channel, provider,
   account, target, query, recipient, text, answers and attachments (their bytes are
@@ -164,6 +169,7 @@ browser, never touch tabs you didn't open.
 | Pipeline of record | `candidate/applications/tracker.csv` |
 | Submissions in flight (reservations) | `candidate/applications/attempts/` |
 | Approvals given (bound to exact payloads) | `candidate/state/approvals.jsonl` |
+| CV claims the candidate confirmed (bound to exact wording + facts) | `candidate/cv/claim_reviews.jsonl` |
 | Shortlists and run state | `candidate/queue/`, `candidate/state/` |
 | Tailored documents | `candidate/cv/out/` |
 | Outreach log | `candidate/outreach/` |

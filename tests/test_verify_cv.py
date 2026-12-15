@@ -16,9 +16,21 @@ def build_and_verify(cand, variant_path):
     return run_tool("tools/verify_cv.py", cand, pdf, "--variant", variant_path)
 
 
+CITED = [{"text": "PMP-certified PMO professional.", "facts": ["certifications.0", "experience.0.title"]}]
+
+
+def candidate_reviews_all(cand, variant_path):
+    """The candidate approves every open claim of this variant (as they would in their
+    terminal): document checks must still catch what's wrong with the CV."""
+    code, out = run_tool("tools/claims.py", "check", cand, variant_path)
+    for fp in re.findall(r"fingerprint: (\w+)", out):
+        code, msg = run_tool("tools/claims.py", "approve", cand, variant_path, "--fingerprint", fp)
+        assert code == 0, msg
+
+
 def base(**extra):
     v = {"key": "t", "company": "Fabrikam", "title": "PMO Analyst",
-         "summary": "PMP-certified PMO professional.",
+         "summary": CITED,
          "sections": ["summary", "experience", "certifications", "education"]}
     v.update(extra)
     return v
@@ -33,18 +45,21 @@ def test_clean_cv_passes(cand):
 def test_leaked_employer_name_fails(cand):
     write_variant(cand, "other", {"key": "other", "company": "Tailspin Toys", "title": "PMO Analyst"})
     v = write_variant(cand, "leaky", base(summary="PMP-certified PMO professional, keen to join Tailspin Toys."))
+    candidate_reviews_all(cand, v)
     code, out = build_and_verify(cand, v)
     assert code == 1 and "leaked" in out
 
 
 def test_placeholder_fails(cand):
     v = write_variant(cand, "ph", base(summary="PMO professional available from [START DATE]."))
+    candidate_reviews_all(cand, v)
     code, out = build_and_verify(cand, v)
     assert code == 1 and "placeholder" in out
 
 
 def test_gap_keyword_fails(cand):
     v = write_variant(cand, "gap", base(summary="PMO professional experienced with the Agile Release Train."))
+    candidate_reviews_all(cand, v)
     code, out = build_and_verify(cand, v)
     assert code == 1 and "gap keyword" in out
 

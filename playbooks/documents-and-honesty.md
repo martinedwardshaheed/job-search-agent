@@ -45,8 +45,34 @@ a skill level rounded up, a team size or budget that was never owned.
    - no placeholders (`[END DATE]`, `XX`, `TBD`, `[`)
    - **no other employer's name leaked in from a previous variant**
    - **no gap word the candidate can't defend** (from `gaps[].keywords`)
+   - **every summary sentence and re-worded bullet cites the profile facts it rests
+     on and uses their words** (`tools/claims.py`, below)
 5. Keep an **employer-neutral CV** (`candidate/cv/out/<name>_CV.pdf`) for job-board
    profiles. It must contain no target-company name.
+
+## Evidence for every claim: who checks what
+
+A CV passes through three different checks. None of them alone proves a CV is true.
+
+| Check | Who | What it establishes | What it can't |
+|---|---|---|---|
+| Rules (`build_cv.py`, `verify_cv.py`) | tool | no never-claim title, no unheld certification, no invented number, the profile's own work-authorisation wording, document hygiene | meaning |
+| Evidence (`claims.py check`) | tool | each summary sentence and re-worded bullet cites real profile facts and uses only their words (light stemming; function words and numbers aside) | whether a sentence built from the facts' words still misleads |
+| Reading the claims | agent | the sentence means what the facts say: no inflation, no merged facts that imply more | it's a judgement; the candidate sees the result |
+| Confirmation (`claims.py approve`) | candidate | this exact wording is true, although the profile doesn't say so in these words | anything else: it binds one wording against the cited facts' current text |
+
+- Write from the facts' own words. "Led" for a bullet that says "supported",
+  "expert in" for a tool the profile only lists, a technology the profile never
+  names: all of these need the candidate's confirmation, and usually the right
+  move is to drop them.
+- A claim the candidate confirms is recorded in `candidate/cv/claim_reviews.jsonl`.
+  It is never added to `profile.yaml`. If it states a new fact, the candidate adds
+  that fact to the profile in their own words, then the claim can cite it.
+- Changing the claim's words, or the text of a fact it cites, needs a new
+  confirmation. A claim that cites nothing is bound to the whole profile.
+- Gap answers, salary, private fields and references can never be evidence.
+- A PASS from the verifier means these checks passed. It is not proof that every
+  sentence is true: the candidate still reviews the documents.
 
 ## Cover letters and application emails
 

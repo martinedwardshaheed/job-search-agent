@@ -186,7 +186,8 @@ def test_real_credentials_still_pass(profile, title, summary):
 def test_verified_work_authorisation_still_renders(profile, cand):
     note = profile["work_authorization"][0]["note"]
     build_cv.validate(profile, {"title": "PMO Analyst", "summary": f"PMO professional. {note}."})
-    v = write_variant(cand, "wa", {"key": "wa", "title": "PMO Analyst", "summary": "PMO professional."})
+    v = write_variant(cand, "wa", {"key": "wa", "title": "PMO Analyst", "summary": [
+        {"text": "PMO professional.", "facts": ["experience.0.title", "certifications.0"]}]})
     code, out = run_tool("tools/build_cv.py", cand, v)
     assert code == 0, out
     import docx

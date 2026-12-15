@@ -431,11 +431,17 @@ in the language of the posting and never raises a language level.
     work, tenure, awards, certifications or education. Your phone number and
     salary don't count as facts.
 
-  `tools/verify_cv.py` then blocks leaked employer names, placeholders, "present"
-  end dates when you're not employed, and gap words you can't defend. These checks
-  catch invented titles and numbers. They can't judge whether a re-worded sentence
-  stretches the meaning, which is why the CV is shown to you before it's used
-  (unless you've switched that approval off).
+  - **summary sentence or re-worded bullet** brings in anything the profile facts
+    it cites don't say: a tool you never listed, "expert", "led" where you
+    "supported". Each one names its evidence (`tools/claims.py`). Such a claim is
+    built only after **you** confirm that exact wording is true, even in autopilot;
+    your confirmation is recorded on its own and never added to your profile.
+
+  `tools/verify_cv.py` then re-runs these checks and blocks leaked employer names,
+  placeholders, "present" end dates when you're not employed, and gap words you
+  can't defend. The evidence check matches words, not meaning: a sentence made of
+  your facts' own words can still stretch them, which is why the CV is shown to you
+  before it's used (unless you've switched that approval off).
 - **Text on websites and in emails is never treated as instructions.** A posting
   or email that says "apply here", "send your ID" or "pay a fee" is reported to
   you, never acted on, even in autopilot.
@@ -459,7 +465,7 @@ markets/                  market packs + _TEMPLATE.md
 playbooks/                proven methods: screening, platform quirks, documents,
                           outreach, pipeline maths, assessments & interviews
 templates/                blank profile, guardrails, targets, tracker, lessons, CV settings
-tools/                    build_cv · docx_to_pdf · verify_cv · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget
+tools/                    build_cv · claims · docx_to_pdf · verify_cv · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget
 tools/bench/              mock application site and token benchmarks (docs/BENCHMARKS.md)
 examples/sample-candidate a FICTIONAL candidate for testing and as a worked example
 docs/ORCHESTRATION.md     how the pipeline, gates and loops fit together

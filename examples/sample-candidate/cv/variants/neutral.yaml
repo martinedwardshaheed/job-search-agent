@@ -5,9 +5,11 @@ market: gulf
 language: en
 max_pages: 2
 title: "PMO Analyst  |  Project Governance & Reporting  |  PMP Certified"
-summary: >-
-  PMP-certified PMO professional with 4 years 7 months in dedicated PMO roles within
-  7 years 3 months of IT and telecom experience: RAID and milestone management,
-  governance packs and Power BI reporting. Dubai-based on a family visa, no sponsorship required.
-  Available immediately.
+# Each sentence cites the profile facts it rests on (see example_variant.yaml).
+summary:
+  - text: "PMP-certified PMO professional with 4 years 7 months in dedicated PMO roles within 7 years 3 months of IT and telecom experience: RAID and milestone management, governance packs and Power BI reporting."
+    facts: [certifications.0, tenure_statements.0, tenure_statements.1, skills.domains, skills.methods,
+            skills.tools, experience.0.bullets.0, experience.0.bullets.2]
+  - text: "Dubai-based on a family visa, no sponsorship required."
+    facts: [work_authorization.0]
 sections: [summary, skills, experience, certifications, education, awards, languages]

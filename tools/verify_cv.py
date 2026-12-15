@@ -4,9 +4,11 @@ This is a DOCUMENT check with a defined coverage, not proof that every sentence
 is true. With --variant it first re-runs every fact check the builder runs
 (build_cv.validate: titles, certifications, work-authorisation wording, the
 availability line, numbers, bullets), so a CV built from an edited variant fails
-here too. It then checks the PDF itself. What it cannot check: the meaning of
-free text beyond those rules. The title line and summary are reviewed by the
-candidate at the documents gate.
+here too, and the evidence check (tools/claims.py): every summary sentence,
+re-worded bullet and own-layout line cites profile facts containing its words, or
+was approved word for word by the candidate. It then checks the PDF itself. What
+it cannot check: meaning. A claim made of the facts' own words can still mislead,
+so the title line and summary are reviewed by the candidate at the documents gate.
 
 Checks on the PDF:
   - page count within the limit (variant max_pages, else 2)
@@ -31,7 +33,7 @@ from pypdf import PdfReader
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import candidate_paths, load_yaml, norm, numbers_in  # noqa: E402
-from build_cv import FactError, validate  # noqa: E402
+from build_cv import FactError, check_evidence, validate  # noqa: E402
 
 PLACEHOLDERS = [r"\[[A-Z][A-Z _-]{2,}\]", r"\bTBD\b", r"\bX{2,}\b", r"lorem ipsum", r"\{\{.*?\}\}"]
 
@@ -58,6 +60,12 @@ def main():
                        "work authorisation, availability line, numbers, bullets)")
         except FactError as e:
             fails.append(f"variant fact check: {e}")
+        try:
+            check_evidence(a.candidate_dir, profile, variant)
+            oks.append("every summary sentence, re-worded bullet and own-layout line cites profile "
+                       "facts that contain its words, or the candidate approved its exact wording")
+        except FactError as e:
+            fails.append(f"claim evidence: {e}")
     else:
         warns.append("no --variant: the builder's fact checks were not re-run on this CV")
 
@@ -117,8 +125,9 @@ def main():
         print("WARN ", w)
     for f in fails:
         print("FAIL ", f)
-    print("COVERAGE: document checks above" + (" + variant fact checks" if a.variant else "")
-          + ". Free-text meaning is not machine-checked: the candidate reviews title and summary.")
+    print("COVERAGE: document checks above" + (" + variant fact and evidence checks" if a.variant else "")
+          + ". Evidence is a word match against cited facts; meaning is not machine-checked: "
+          "the candidate reviews title and summary.")
     print("RESULT:", "FAIL" if fails else "PASS")
     sys.exit(1 if fails else 0)
 
