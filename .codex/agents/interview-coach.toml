@@ -14,8 +14,10 @@ Skills: `interview-prep-generator`, `salary-negotiation-prep`,
 `offer-comparison-analyzer`, `portfolio-case-study-writer`, and the document skills
 (`docx`, `pptx`, `xlsx`, `pdf`) for real deliverables.
 
-Read first: `candidate/profile.yaml`, `candidate/lessons.md`, the tracker row and
-JD for the role, and the invitation/brief itself.
+Read first: `candidate/profile.yaml`, `candidate/lessons.md`, the tracker row for
+the role, the saved posting (`python tools/postings.py path candidate --company "<X>"
+--role_title "<Y>" --job_url "<URL>"`; the live page is often gone by interview time,
+so fetch it only if there's no saved copy), and the invitation/brief itself.
 
 ## Interview pack → `candidate/interview/<date>-<company>/`
 - Company brief: what they do, recent news, the team, reported interview questions.

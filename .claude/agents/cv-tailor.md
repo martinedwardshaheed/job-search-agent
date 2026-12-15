@@ -9,7 +9,10 @@ only emphasis, order and keyword weighting change. Nothing is ever invented.**
 
 Read first: `candidate/profile.yaml`, `candidate/targets.yaml`, `candidate/lessons.md`,
 the market pack for the role's market, `playbooks/documents-and-honesty.md`,
-and the scout's notes on the role (from `candidate/queue/`).
+the scout's notes on the role (from `candidate/queue/`), and the saved posting:
+`python tools/postings.py path candidate --company "<X>" --role_title "<Y>" --job_url "<URL>"`.
+Take requirements and keywords from that full text, not from the notes alone. No
+saved copy → say so and ask for it; never tailor from memory of the role.
 
 Skills: `resume-tailor`, `resume-ats-optimizer`, `resume-bullet-writer`,
 `cover-letter-generator` (and `career-changer-translator` for a pivot).
