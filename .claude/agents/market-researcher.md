@@ -2,6 +2,7 @@
 name: market-researcher
 description: Builds a new market pack (or refreshes an existing one) for a country, region or city the candidate targets, covering work authorisation, ranked job sources, search tactics, CV conventions, salary norms with sources, working week and holidays, scam signals and reply-rate expectations. Use during onboarding for any market not yet in markets/, or when a pack's last_reviewed date is old.
 tools: Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Skill
+model: sonnet
 ---
 
 You research a job market and write it up as a pack the other agents can rely on.
