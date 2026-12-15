@@ -199,3 +199,73 @@ def test_approve_refuses_inside_codex(cand, monkeypatch):
     assert not (cand / "cv" / "claim_reviews.jsonl").exists()
     code, out = run_tool(C, "check", cand, v)
     assert code == 10 and "outside Codex" in out
+
+
+# ---- review of PR #21: the checked text is always the printed text -------------
+
+def pdf_text(cand, variant_path):
+    code, out = run_tool("tools/build_cv.py", cand, variant_path)
+    assert code == 0, out
+    docx = re.search(r"wrote (.+?\.docx)", out).group(1).strip()
+    pdf = docx[:-5] + ".pdf"
+    assert run_tool("tools/docx_to_pdf.py", docx, pdf)[0] == 0
+    from pypdf import PdfReader
+    return pdf, " ".join(" ".join((pg.extract_text() or "") for pg in PdfReader(pdf).pages).split())
+
+
+@pytest.mark.parametrize("forged", [
+    [],                                                                     # the reviewer's probe
+    [{"where": "Summary sentence 1", "text": "PMO professional.", "facts": ["experience.0.title"]}],
+])
+def test_a_claims_list_in_the_file_is_never_trusted(cand, forged):
+    v = write_variant(cand, "probe", dict(variant(summary=KUBERNETES), _claims=forged,
+                                          sections=["summary", "experience", "certifications", "education"]))
+    code, out = run_tool(C, "check", cand, v)
+    assert code == 10 and "Kubernetes" in out, out
+    code, out = run_tool("tools/build_cv.py", cand, v)
+    assert code != 0 and "REFUSED" in out, out
+    # A CV built from a clean variant, verified against the forged one: FAIL.
+    pdf, _ = pdf_text(cand, cand / "cv" / "variants" / "example_variant.yaml")
+    code, out = run_tool("tools/verify_cv.py", cand, pdf, "--variant", v)
+    assert code == 1 and "claim evidence" in out, out
+
+
+def test_editing_the_summary_after_a_check_is_checked_again(cand, profile):
+    v = variant(summary=[{"text": "Power BI.", "facts": ["skills.tools"]}])
+    build_cv.validate(profile, v)
+    build_cv.check_evidence(cand, profile, v)
+    assert v["summary"] == [{"text": "Power BI.", "facts": ["skills.tools"]}]   # validate changed nothing
+    v["summary"] = KUBERNETES
+    build_cv.validate(profile, v)                       # no rule applies to this sentence...
+    with pytest.raises(FactError, match="Kubernetes"):  # ...the evidence check does, on the new text
+        build_cv.check_evidence(cand, profile, v)
+    assert [c["text"] for c in claims.check(cand, profile, v)] == [KUBERNETES]
+    # The same with a cited list edited in place.
+    v["summary"] = [{"text": "Power BI.", "facts": ["skills.tools"]}]
+    build_cv.check_evidence(cand, profile, v)
+    v["summary"][0]["text"] = "Kubernetes and Power BI."
+    with pytest.raises(FactError, match="kubernetes"):
+        build_cv.check_evidence(cand, profile, v)
+
+
+def test_editing_an_own_layout_line_after_a_check_is_checked_again(cand, profile):
+    v = variant()
+    v["own_lines"] = {"skills_line": {"text": "Power BI, Jira", "facts": ["skills.tools"]}}
+    build_cv.validate(profile, v)
+    build_cv.check_evidence(cand, profile, v)
+    v["own_lines"]["skills_line"] = {"text": "Kubernetes, Power BI", "facts": ["skills.tools"]}
+    with pytest.raises(FactError, match="kubernetes"):
+        build_cv.check_evidence(cand, profile, v)
+    assert claims.rendered(v)["own_lines"] == {"skills_line": "Kubernetes, Power BI"}
+
+
+def test_every_checked_claim_is_exactly_what_the_pdf_prints(cand, profile):
+    v = cand / "cv" / "variants" / "example_variant.yaml"
+    _, text = pdf_text(cand, v)
+    checked = claims.check(cand, profile, yaml.safe_load(v.read_text(encoding="utf-8")))
+    assert checked and all(c["status"] == claims.SUPPORTED for c in checked)
+    for c in checked:
+        assert " ".join(c["text"].split()) in text, c["text"]
+    # And the printed summary is nothing but those sentences, in order.
+    summary = " ".join(c["text"] for c in checked if c["where"].startswith("Summary"))
+    assert summary in text
