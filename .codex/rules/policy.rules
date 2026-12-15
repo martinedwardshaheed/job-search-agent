@@ -1,0 +1,22 @@
+# Codex exec rules for this project (loaded when you trust the project in Codex).
+#
+# `policy.py approve` records the candidate's yes to one exact outbound action, and
+# `policy.py halt` stops writes for the day. Only the candidate may do either, so
+# Codex must ask the candidate before running them, whatever its approval setting.
+# With an approval setting that never asks, Codex rejects them instead.
+#
+# These rules are an extra precaution for matching command spellings only.
+# tools/policy.py always refuses `approve` inside Codex, regardless of trust or
+# whether these rules are loaded. The candidate approves in their own terminal.
+# Don't remove or loosen the rules, or answer a prompt with "don't ask again".
+prefix_rule(
+    pattern = [["python", "python3", "py"], ["tools/policy.py", "./tools/policy.py", "tools\\policy.py", ".\\tools\\policy.py"], ["approve", "halt"]],
+    decision = "prompt",
+    justification = "Only the candidate may approve or halt outbound actions.",
+)
+
+prefix_rule(
+    pattern = ["py", ["-3", "-3.10", "-3.11", "-3.12", "-3.13"], ["tools/policy.py", "./tools/policy.py", "tools\\policy.py", ".\\tools\\policy.py"], ["approve", "halt"]],
+    decision = "prompt",
+    justification = "Only the candidate may approve or halt outbound actions.",
+)

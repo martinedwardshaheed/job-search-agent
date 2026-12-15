@@ -515,7 +515,8 @@ python tools/selftest.py --runtime codex     # never needs the Claude CLI
 
 1. Open the repo folder in Codex and **trust the project** when asked. That loads
    the existing `.codex/config.toml`, which adds the Playwright browser and the
-   subagent limits.
+   subagent limits and the extra prompt rules in `.codex/rules/policy.rules`.
+   Approval still requires your own terminal (see "Approvals in Codex" below).
    - If your client can't load project configuration, put the Playwright block in
      your personal `~/.codex/config.toml`. Edit the existing block or add it once per file:
      ```toml
@@ -550,13 +551,16 @@ python tools/selftest.py --runtime codex     # never needs the Claude CLI
 Guardrails, approvals, the non-negotiable rules and the `candidate/` folder work
 exactly the same, so a candidate can even switch tools mid-search.
 
-**Approvals in Codex:** the agent records your yes with
-`python tools/policy.py approve … --fingerprint <fp>`, run as its own command.
-Never add that command, or a `policy.py` prefix, to Codex's approved or trusted
-commands, and never answer its prompt with "don't ask again". Codex prompts only
-for commands its approval policy escalates: if yours lets sandboxed commands run
-without asking, `approve` runs without your confirmation too, so pick an approval
-setting that asks for it.
+**Approvals in Codex:** `policy.py approve` always refuses inside Codex, even
+when the project is trusted and its rule file exists. Those files cannot prove
+that the current session loaded the rule or that a particular command matched it.
+The agent shows you the exact payload, fingerprint and a standalone command with
+absolute paths. Review them, then run that command yourself in PowerShell on
+Windows or a POSIX terminal on macOS/Linux, outside Codex. The agent rechecks the
+action before proceeding. This handoff works with the CLI, IDE and desktop app.
+Never clear Codex environment markers or wrap the command to bypass the refusal.
+Project prompt rules remain an extra precaution for matching commands, rather
+than proof of consent.
 
 **For contributors:** edit agents and skills only in `.claude/`, then run
 `python tools/sync_codex.py`. The self-test fails if the Codex copies are out of date.

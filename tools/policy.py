@@ -46,7 +46,15 @@ candidate said yes. That proof is the tool's permission prompt: `approve` must r
 its own command (never chained with `&&`, `;` or a pipe), and must never be on an allow
 list (no `policy.py approve`, `policy.py:*` or `policy.py *` rule in Claude Code, and
 no auto-approved rule for it in Codex). So the candidate sees and confirms every
-`approve`. It requires `--fingerprint <value>`, the short fingerprint `check` printed
+`approve`.
+
+Inside Codex, `approve` always refuses (BLOCK, nothing recorded). Saved project
+trust and a rule file cannot prove that the current session loaded the rule or
+that this invocation matched it. The candidate runs the printed `approve` command
+in their own terminal outside Codex; the agent then rechecks the pending action.
+Never clear Codex environment markers or wrap the command to bypass this refusal.
+Outside Codex (Claude Code, or the candidate's own terminal) this check does not
+apply. It requires `--fingerprint <value>`, the short fingerprint `check` printed
 with ASK, and refuses a mismatch: the prompt shows which payload is being approved, and
 an action file changed after the candidate saw it is not approved by accident.
 """
@@ -55,6 +63,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -175,6 +184,32 @@ def in_pause(guardrails, today):
 def halted(root, today):
     f = Path(root) / "state" / f"halt-{today.isoformat()}.txt"
     return f.read_text(encoding="utf-8").strip() if f.exists() else None
+
+
+# ---- Codex approvals must be recorded from the candidate's own terminal.
+CODEX_ENV = ("CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID")
+
+
+def under_codex(env=None):
+    env = os.environ if env is None else env
+    return any(env.get(k) for k in CODEX_ENV)
+
+
+def codex_confirmation_problem(env=None):
+    """Local files cannot attest the active session's rules or a user confirmation."""
+    if not under_codex(env):
+        return None
+    return "the active Codex session's prompt rules and confirmation cannot be verified"
+
+
+def approval_command(root, action, fp):
+    """A standalone command for PowerShell (Windows) or a POSIX terminal."""
+    def quote(value):
+        value = str(value)
+        return "'" + value.replace("'", "''") + "'" if os.name == "nt" else shlex.quote(value)
+
+    return (f"python {quote(Path(__file__).resolve())} approve {quote(Path(root).resolve())} "
+            f"--action {quote(Path(action).resolve())} --fingerprint {fp}")
 
 
 def ledger_path(root):
@@ -323,6 +358,12 @@ def main():
             if a.command == "approve":
                 bound = payload(action, root)
                 fp = fingerprint(bound)
+                problem = codex_confirmation_problem()
+                if problem:
+                    raise PolicyError(
+                        f"Codex can't guarantee the candidate confirmed this: {problem}. Nothing recorded; "
+                        f"the action stays pending. The candidate approves it in their own terminal, "
+                        f"outside Codex: {approval_command(root, a.action, short_fp(fp))}")
                 if not a.fingerprint:
                     raise PolicyError("approve needs --fingerprint <value>: the fingerprint `check` printed "
                                       "with ASK for the payload the candidate saw")
@@ -361,9 +402,14 @@ def main():
     if verdict == ASK:
         fp = short_fp(fingerprint(bound))
         print(f"fingerprint: {fp}")
-        print("  Show the candidate this payload. Only on their yes, run as its own command "
-              "(never chained, never allow-listed):")
-        print(f"  python tools/policy.py approve {root} --action {a.action} --fingerprint {fp}")
+        problem = codex_confirmation_problem()
+        if problem:
+            print(f"  Codex cannot record approvals: {problem}.")
+            print("  Show the candidate this payload and ask THEM to run, in their own terminal outside Codex:")
+        else:
+            print("  Show the candidate this payload. Only on their yes, run as its own command "
+                  "(never chained, never allow-listed):")
+        print(f"  {approval_command(root, a.action, fp)}")
     sys.exit(EXIT[verdict])
 
 if __name__ == "__main__":

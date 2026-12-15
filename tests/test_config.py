@@ -219,3 +219,15 @@ def test_runtime_requirements_include_toml_reader_for_310():
     """The Codex preflight reads TOML; Python 3.10 has no tomllib (review on #9)."""
     req = (REPO / "tools" / "requirements.txt").read_text(encoding="utf-8")
     assert any(l.startswith("tomli") and 'python_version < "3.11"' in l for l in req.splitlines())
+
+
+def test_codex_rule_makes_codex_ask_before_approve_and_halt():
+    """The extra prompt rule: the listed relative spellings of approve and
+    halt is a "prompt", check and show are not touched. (Verified with
+    `codex execpolicy check`; this keeps the file from drifting.)"""
+    text = (REPO / ".codex" / "rules" / "policy.rules").read_text(encoding="utf-8")
+    assert all(m in text for m in ('"approve"', '"halt"', 'decision = "prompt"'))
+    for prog in ('"python"', '"python3"', '"py"', '"./tools/policy.py"', '"-3"'):
+        assert prog in text
+    assert '"check"' not in text and '"show"' not in text and "allow" not in text.split("prefix_rule", 1)[1]
+    assert text.count('decision = "prompt"') == text.count("prefix_rule(")
