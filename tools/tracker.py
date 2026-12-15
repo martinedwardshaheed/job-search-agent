@@ -454,8 +454,11 @@ def cmd_seen(c, extra):
     line each. With --company (and a URL, ID or title): the same identity rules as
     `reserve`, so SAME and POSSIBLE DUPLICATE mean exactly what they mean there.
     Exit 3 when the role is SAME or POSSIBLE DUPLICATE, else 0."""
-    rows = read(candidate_paths(c)["tracker"])
-    live = live_attempts(c)
+    # One consistent view: `add` writes the row and closes the attempt under this lock,
+    # so reading them apart could see neither and say NEW. Released before any output.
+    with tracker_lock(c):
+        rows = read(candidate_paths(c)["tracker"])
+        live = live_attempts(c)
     want = parse_fields(extra) if extra else {}
     if not want:
         print(f"tracker: {len(rows)} application(s); attempts in flight: {len(live)}")

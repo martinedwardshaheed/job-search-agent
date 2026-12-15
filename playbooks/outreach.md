@@ -28,7 +28,9 @@ Networking deserves protected time every week, not leftovers.
 - Log every send in `candidate/outreach/YYYY-MM-DD-<name>.md` with `- date:`,
   `- channel:`, `- status:` lines and the exact text. Check acceptances at 3–5 days.
   `python tools/outreach_log.py index candidate` lists everyone contacted;
-  `... person --name "<name>"` shows one person's history.
+  `... person --name "<name>"` shows one person's history. Names in any script
+  match exactly; an accented name also finds a log under its plain spelling. If two
+  logged people could match, it says AMBIGUOUS: confirm which, then use `--exact`.
 - Respect `pauses` (holidays, offices closed). Nothing outbound during a pause.
 
 ## Templates (fill the brackets; adapt the levers to the candidate)

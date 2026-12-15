@@ -4,6 +4,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 from conftest import REPO, run_tool
 
 T = "tools/tracker.py"
@@ -480,6 +482,40 @@ def test_seen_counts_a_role_in_flight(cand):
     assert code == 3 and "SAME" in out, out
 
 
+def test_seen_cannot_report_new_while_a_reservation_becomes_a_row(cand, monkeypatch, capsys):
+    """`add` writes the row and closes the attempt. A `seen` that read the old tracker
+    and then the new attempt list would see neither and say NEW. Both reads happen
+    under the tracker lock, so the `add` waits and `seen` sees the attempt."""
+    url = "https://t.example/jobs/9"
+    code, out = run_tool(T, "reserve", cand, "--company", "Tailspin", "--role_title", "PMO Officer", "--job_url", url)
+    assert code == 0, out
+    sys.path.insert(0, str(REPO / "tools"))
+    import tracker
+    real_read, adds = tracker.read, []
+
+    def read_then_add(path):
+        rows = real_read(path)
+        if not adds:   # the reservation becomes a row between the two reads
+            adds.append(subprocess.Popen(
+                [sys.executable, str(REPO / T), "add", str(cand), "--company", "Tailspin", "--role_title",
+                 "PMO Officer", "--job_url", url, "--date_applied", "2026-01-05"],
+                cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+            try:
+                adds[0].wait(timeout=4)   # finishes at once if nothing holds the lock
+            except subprocess.TimeoutExpired:
+                pass                      # blocked on the lock, as it should be
+        return rows
+    monkeypatch.setattr(tracker, "read", read_then_add)
+    with pytest.raises(SystemExit) as e:
+        tracker.cmd_seen(str(cand), ["--company", "Tailspin", "--job_url", url])
+    seen = capsys.readouterr().out
+    added = adds[0].communicate(timeout=120)[0]
+    assert adds[0].returncode == 0, added
+    assert e.value.code == 3 and "SAME" in seen and "NEW" not in seen, seen
+    code, out = run_tool(T, "seen", cand, "--company", "Tailspin", "--job_url", url)
+    assert code == 3 and "SAME" in out, out
+
+
 # ------------------------------------------- outreach log index
 def log(cand, date, person, channel, status):
     d = cand / "outreach"
@@ -509,3 +545,41 @@ def test_outreach_person_shows_only_that_person(cand):
     assert "No exact match" in out and "jane-doe" in out and "janet-roe" in out
     code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "Nobody")
     assert "No outreach logged" in out
+
+
+def test_outreach_keeps_names_in_other_scripts_apart(cand):
+    log(cand, "2026-01-05", "ليلى", "linkedin", "accepted")
+    log(cand, "2026-01-07", "سارة", "email", "sent")
+    code, out = run_tool("tools/outreach_log.py", "index", cand)
+    assert code == 0 and "2 people, 2 logged send(s)" in out, out
+    assert "ليلى | 1 |" in out and "سارة | 1 |" in out and "MAYBE ONE PERSON" not in out
+    code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "ليلى")
+    assert code == 0 and "ليلى.md" in out and "سارة" not in out, out
+    code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "سارة")
+    assert code == 0 and "سارة.md" in out and "ليلى" not in out, out
+
+
+def test_outreach_finds_a_unicode_name_logged_under_its_ascii_spelling(cand):
+    log(cand, "2026-01-05", "jose-garcia", "linkedin", "accepted")
+    code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "José García")
+    assert code == 0 and "2026-01-05-jose-garcia.md" in out and "logged under the spelling" in out, out
+    # and the other way round, with case and separators normalised
+    log(cand, "2026-01-08", "maría-lópez", "email", "sent")
+    for name in ("María López", "MARÍA_LÓPEZ", "Maria Lopez"):
+        code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", name)
+        assert code == 0 and "maría-lópez.md" in out, (name, out)
+
+
+def test_outreach_asks_for_confirmation_when_two_logged_people_could_match(cand):
+    log(cand, "2026-01-05", "jose-garcia", "linkedin", "accepted")
+    log(cand, "2026-01-09", "josé-garcía", "email", "sent")
+    code, out = run_tool("tools/outreach_log.py", "index", cand)
+    assert "2 people" in out and "MAYBE ONE PERSON" in out and "jose-garcia" in out and "josé-garcía" in out
+    for name in ("José García", "Jose Garcia"):
+        code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", name)
+        assert code == 4 and "AMBIGUOUS" in out and "exact text" not in out, (name, out)
+        assert "jose-garcia" in out and "josé-garcía" in out
+    code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "jose-garcia", "--exact")
+    assert code == 0 and "2026-01-05-jose-garcia.md" in out and "josé" not in out, out
+    code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "José García", "--exact")
+    assert code == 0 and "2026-01-09-josé-garcía.md" in out and "jose-garcia.md" not in out, out
