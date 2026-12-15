@@ -9,22 +9,29 @@ language: en                   # en | fr | de | ar  (section headings)
 max_pages: 2
 
 title: "PMO Analyst  |  RAID Management & Governance Reporting  |  Power BI Dashboards  |  PMP Certified"
-summary: >-
-  PMP-certified PMO professional with 4 years 7 months in dedicated PMO roles within
-  7 years 3 months of IT and telecom experience. Runs RAID logs, milestone tracking and
-  steering-committee governance packs, and builds Power BI dashboards that give
-  leadership a weekly view of delivery. Dubai-based on a family visa, no sponsorship
-  required. Available immediately.
+# Each summary sentence cites the profile facts it rests on (paths into profile.yaml)
+# and uses their words: tools/claims.py checks it, and build_cv.py refuses a sentence
+# that brings in anything the facts don't say, unless the candidate approved that exact
+# wording. Availability comes from the generated header line.
+summary:
+  - text: "PMP-certified PMO professional with 4 years 7 months in dedicated PMO roles within 7 years 3 months of IT and telecom experience."
+    facts: [certifications.0, tenure_statements.0, tenure_statements.1, skills.domains]
+  - text: "Maintained RAID logs and milestone trackers, prepared governance packs for steering committees, and built Power BI dashboards that gave leadership a weekly view of delivery."
+    facts: [experience.0.bullets.0, experience.0.bullets.1, experience.0.bullets.2]
+  - text: "Dubai-based on a family visa, no sponsorship required."
+    facts: [work_authorization.0]
 
 # Which roles and bullets to print, in this order. Bullets are indices into the
-# profile's bullets, or {from: <index>, text: <re-wording>}. A re-wording may not
-# add any number that is not already in the profile.
+# profile's bullets, or {from: <index>, text: <re-wording>, facts: [...]}. A re-wording
+# may not add any number that is not already in the profile, and its words must come
+# from its source bullet, its role, or the extra facts it cites.
 experience:
   - employer: "Northwind Telecom"
     bullets:
       - 0
       - 2
-      - {from: 1, text: "Built Power BI dashboards giving leadership a weekly view of delivery status across the portfolio."}
+      - {from: 1, text: "Built Power BI dashboards that gave leadership a weekly view of delivery status across the portfolio.",
+         facts: [experience.0.bullets.0]}
       - 3
   - employer: "Contoso Services"
     bullets: [1, 0]

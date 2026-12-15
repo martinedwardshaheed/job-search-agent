@@ -82,6 +82,14 @@ this phase doesn't use the browser.
 
 **⛔ Gate `documents`.** Show each CV/letter path, its title line and summary, and the
 verification result.
+**Claims needing review** (whatever the guardrails say, also in autopilot: the CV
+can't be built without them). For each claim `cv-tailor` returned as NEEDS REVIEW,
+show the exact wording, the facts it cites and what they don't support, and ask the
+candidate: is this exact sentence true? Yes → run, as its own command, the
+`python tools/claims.py approve candidate <variant> --fingerprint <fp>` that
+`claims.py check` printed (in Codex the candidate runs it in their own terminal),
+then have `cv-tailor` build again. No → `cv-tailor` rewords or drops it. If the
+candidate adds a new fact, record it in `profile.yaml` only as the candidate states it.
 
 **4. Apply.** Dispatch `application-agent` **one role at a time** (one shared
 browser; parallel application agents steal each other's tabs). Brief each with the

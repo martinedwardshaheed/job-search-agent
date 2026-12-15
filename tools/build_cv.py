@@ -14,8 +14,11 @@ checked for claims a number check can't see: a never_claim title, "certified"
 next to anything that isn't a credential on file, and work-authorisation wording
 that isn't the profile's own. The availability line is generated from the
 verified fields; any other text must be approved word for word (approved_lines).
-The builder refuses anything else. Free text can still say things no rule can
-check, so the candidate reviews the title line and summary at the documents gate.
+The builder refuses anything else. Every summary sentence, re-worded bullet and
+own-layout line must also cite the profile facts it rests on and use their words,
+or be approved word for word by the candidate (tools/claims.py). That is a
+mechanical match, not an understanding of meaning, so the candidate still reviews
+the title line and summary at the documents gate.
 
 Usage:
   python tools/build_cv.py <candidate_dir> <variant.yaml> [--mode template|own]
@@ -32,6 +35,7 @@ from docx.shared import Pt, RGBColor, Mm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import candidate_paths, load_yaml, norm, numbers_in, ym_label  # noqa: E402
+import claims  # noqa: E402
 
 NAVY = RGBColor(0x1F, 0x38, 0x64)
 DARK = RGBColor(0x22, 0x22, 0x22)
@@ -351,12 +355,30 @@ def check_own_lines(profile, variant):
 
 
 def validate(profile, variant):
-    """Every check a variant must pass before a CV is built (and again in verify_cv.py)."""
+    """Every rule check a variant must pass before a CV is built (and again in verify_cv.py).
+    Evidence for free-text claims is checked separately (check_evidence): it needs the
+    candidate's review ledger."""
+    try:
+        claims.normalize(variant)
+    except claims.ClaimError as e:
+        raise FactError(str(e))
     check_title(profile, variant)
     check_summary_numbers(profile, variant)
     check_own_lines(profile, variant)
     check_free_text(profile, variant)
     resolve_experience(profile, variant)  # validate even in own mode
+
+
+def check_evidence(candidate_dir, profile, variant):
+    """Every summary sentence, re-worded bullet and own-layout line must cite profile
+    facts that contain its words, or be approved word for word by the candidate
+    (tools/claims.py). A rule check passing is not evidence that a claim is true."""
+    try:
+        still_open = claims.open_claims(candidate_dir, profile, variant)
+    except claims.ClaimError as e:
+        raise FactError(str(e))
+    if still_open:
+        raise FactError(claims.describe_open(still_open))
 
 
 # ---------------------------------------------------------------- template mode
@@ -589,6 +611,7 @@ def main():
 
     try:
         validate(profile, variant)
+        check_evidence(a.candidate_dir, profile, variant)
     except FactError as e:
         sys.exit(f"REFUSED: {e}")
 

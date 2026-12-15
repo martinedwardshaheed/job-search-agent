@@ -231,3 +231,11 @@ def test_codex_rule_makes_codex_ask_before_approve_and_halt():
         assert prog in text
     assert '"check"' not in text and '"show"' not in text and "allow" not in text.split("prefix_rule", 1)[1]
     assert text.count('decision = "prompt"') == text.count("prefix_rule(")
+
+
+def test_codex_rule_makes_codex_ask_before_claims_approve():
+    """Issue #18: the candidate's confirmation of a CV claim gets the same prompt rule."""
+    text = (REPO / ".codex" / "rules" / "policy.rules").read_text(encoding="utf-8")
+    assert '"./tools/claims.py"' in text and 'tools\\\\claims.py' in text
+    allow = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert not any("claims.py approve" in r or "claims.py:*" in r or "claims.py *" in r for r in allow)

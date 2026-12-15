@@ -20,3 +20,18 @@ prefix_rule(
     decision = "prompt",
     justification = "Only the candidate may approve or halt outbound actions.",
 )
+
+# `claims.py approve` records the candidate's confirmation that one exact CV claim is
+# true (issue #18). Same rule: only the candidate may run it. tools/claims.py also
+# refuses `approve` inside Codex regardless of these rules.
+prefix_rule(
+    pattern = [["python", "python3", "py"], ["tools/claims.py", "./tools/claims.py", "tools\\claims.py", ".\\tools\\claims.py"], "approve"],
+    decision = "prompt",
+    justification = "Only the candidate may confirm a CV claim.",
+)
+
+prefix_rule(
+    pattern = ["py", ["-3", "-3.10", "-3.11", "-3.12", "-3.13"], ["tools/claims.py", "./tools/claims.py", "tools\\claims.py", ".\\tools\\claims.py"], "approve"],
+    decision = "prompt",
+    justification = "Only the candidate may confirm a CV claim.",
+)
