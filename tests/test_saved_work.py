@@ -250,3 +250,23 @@ def test_a_corrected_title_updates_the_same_copy(cand, tmp_path):
     # Same text, title corrected again: the header follows, nothing else changes.
     code, out = save_any(cand, tmp_path, "NEW posting requirements\n" + POSTING, "REQ-X", title="Coordinator")
     assert code == 0 and "title updated" in out, out
+
+
+# --- Third review of PR #17 -------------------------------------------------
+
+def test_fallback_never_returns_another_employers_copy_at_a_shared_url(cand, tmp_path):
+    for company in ("Alpha Co", "Zeta Co"):
+        f = tmp_path / f"{company}.txt"
+        f.write_text(f"{company.upper()} requirements\n" + POSTING, encoding="utf-8")
+        code, out = run_tool(P, "save", cand, "--company", company, "--role_title", "Programme Coordinator",
+                             "--job_url", "https://careers.example.com/apply", "--file", f)
+        assert code == 0 and out.startswith("saved:"), out
+    for company in ("Zeta Co", "Alpha Co"):
+        for req in (["--application_id", "ZETA-REQ"], []):
+            code, out = run_tool(P, "path", cand, "--company", company, "--role_title", "Programme Coordinator",
+                                 "--job_url", "https://careers.example.com/apply", *req)
+            assert code == 0, out
+            doc = open(out.split(" (saved")[0], encoding="utf-8").read()
+            assert f"{company.upper()} requirements" in doc, (company, req, out)
+            other = "ALPHA CO" if company == "Zeta Co" else "ZETA CO"
+            assert other not in doc

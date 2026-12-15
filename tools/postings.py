@@ -86,7 +86,9 @@ def find(candidate, company, job_url, application_id=""):
             return "ambiguous", hit
         # No copy under this ID. A copy saved without an ID is this posting only if
         # nothing else is known at the URL; any other requisition there makes it a guess.
-        url_only = [f for f, h in copies if h["key"] == posting_key(company, job_url)]
+        # Only this employer's copies: a URL key alone carries no company, and a
+        # shared application endpoint can hold several employers' postings.
+        url_only = [f for f, h in copies if f in at_url and h["key"] == posting_key(company, job_url)]
         if url_only and len(at_url) == 1:
             return "fallback", url_only
         return ("ambiguous", at_url) if at_url else ("missing", [])
