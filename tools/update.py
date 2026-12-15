@@ -5,6 +5,7 @@ candidate up on what changed.
                                                       `updates`), then list the catch-up steps
   python tools/update.py check                        is a newer version available? (changes nothing)
   python tools/update.py apply [candidate]            fast-forward to the newest version now
+                                                      (candidate defaults to ./candidate)
   python tools/update.py rollback candidate           back to the version before the last update,
                                                       and hold further updates until `apply`
   python tools/update.py pending candidate            catch-up steps still to do
@@ -126,8 +127,10 @@ def log_event(candidate, event):
 
 
 def events(candidate):
+    if not candidate:
+        return []
     p = state_dir(candidate) / "updates.jsonl"
-    if not candidate or not p.exists():
+    if not p.exists():
         return []
     out = []
     for line in p.read_text(encoding="utf-8").splitlines():
@@ -156,6 +159,10 @@ def mode(candidate):
     return value if value in MODES else "auto"
 
 
+DEFERRED = ("UPDATE DEFERRED: an application is between reserve and its verified record; finish or "
+            "settle it first (python tools/tracker.py attempts candidate). Nothing was changed.")
+
+
 def busy(candidate):
     """Applications between reserve and the verified record: don't change the tools under them."""
     if not candidate:
@@ -172,6 +179,8 @@ def apply(candidate=None, repo=None, fetch=True):
         if held(candidate):
             log_event(candidate, {"event": "resume", "at_commit": s["head"]})
         return True, [f"UP TO DATE ({s['head'][:7]})."]
+    if busy(candidate):
+        return False, [DEFERRED]
     if s["ahead"]:
         return False, [f"UPDATE SKIPPED: this copy has {s['ahead']} local commit(s) the published version "
                        "doesn't have, so it can't simply move forward. Ask whoever made them to merge."]
@@ -199,10 +208,24 @@ def rollback(candidate, repo=None):
     if head != last["to"]:
         return False, [f"ROLLBACK REFUSED: the copy is at {head[:7]}, not at {last['to'][:7]} where the "
                        "last update left it. Something else changed it since."]
+    if busy(candidate):
+        return False, [DEFERRED.replace("UPDATE DEFERRED", "ROLLBACK REFUSED")]
     if git("status", "--porcelain", "--untracked-files=no", repo=repo):
         return False, ["ROLLBACK REFUSED: the repository's own files have local edits; they would be lost."]
+    # Files the update deleted come back. Git would overwrite an ignored file at such a path
+    # without asking, so any local file there (untracked or ignored) stops the rollback.
+    root = Path(git("rev-parse", "--show-toplevel", repo=repo))
+    restored = git("diff", "--name-only", "--no-renames", "--diff-filter=A", last["to"], last["from"],
+                   repo=repo).splitlines()
+    clash = [f for f in restored if f and (root / f).exists()]
+    if clash:
+        return False, ["ROLLBACK REFUSED: these local files sit where the old version puts its own, "
+                       "and would be overwritten: " + ", ".join(clash[:10])]
     files = changed_files(last["to"], last["from"], repo)
-    git("reset", "--hard", "--quiet", last["from"], repo=repo)
+    try:
+        git("reset", "--keep", "--quiet", last["from"], repo=repo)   # refuses rather than overwrite
+    except GitError as e:
+        return False, [f"ROLLBACK REFUSED: {e}. Nothing was changed."]
     log_event(candidate, {"event": "rollback", "from": last["to"], "to": last["from"]})
     return True, [f"ROLLED BACK to {last['from'][:7]}. Updates are held until you run: "
                   "python tools/update.py apply candidate"] + follow_ups(files)
@@ -359,9 +382,6 @@ def start(candidate, repo=None, fetch=True):
                 lines.append(f"UPDATE AVAILABLE: {s['behind']} change(s). Ask the candidate; on their yes run: "
                              "python tools/update.py apply candidate")
                 lines += [f"  - {x}" for x in s["subjects"][:MAX_LISTED]]
-            elif busy(candidate):
-                lines.append("UPDATE DEFERRED: an application is between reserve and its verified record; "
-                             "finish or settle it first (tracker.py attempts). It updates next session.")
             else:
                 lines += apply(candidate, repo, fetch=False)[1]
     except GitError as e:
@@ -379,7 +399,7 @@ def main(argv=None):
     for name in ("start", "rollback", "pending"):
         sub.add_parser(name).add_argument("candidate")
     sub.add_parser("check")
-    sub.add_parser("apply").add_argument("candidate", nargs="?")
+    sub.add_parser("apply").add_argument("candidate", nargs="?", default=str(REPO / "candidate"))
     sz = sub.add_parser("snooze")
     sz.add_argument("candidate")
     sz.add_argument("id")

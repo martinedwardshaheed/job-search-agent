@@ -248,3 +248,79 @@ def test_an_unknown_model_is_refused_by_the_sync(tmp_path, monkeypatch):
     monkeypatch.setattr(sync_codex, "CLAUDE_AGENTS", tmp_path)
     with pytest.raises(ValueError, match="model must be one of"):
         sync_codex.build()
+
+
+# ---- review of 49de5da: rollback never overwrites local files; no version change mid-application;
+# ---- `apply` without a candidate argument
+
+def test_rollback_refuses_to_overwrite_an_untracked_file_at_a_restored_path(repos, cand):
+    pub, mine = repos
+    commit(pub, {"retired.txt": "old tracked content\n"}, "v1b")
+    sh(pub, "push", "-q", "origin", "HEAD:main")
+    update.apply(cand, repo=mine)
+    sh(pub, "rm", "-q", "retired.txt")
+    sh(pub, "-c", "user.name=t", "commit", "-q", "-m", "retire it")
+    sh(pub, "push", "-q", "origin", "HEAD:main")
+    update.start(cand, repo=mine)
+    (mine / "retired.txt").write_text("MY NEW LOCAL NOTES\n", encoding="utf-8")
+    at = head(mine)
+    ok, lines = update.rollback(cand, repo=mine)
+    assert not ok and "retired.txt" in lines[0]
+    assert (mine / "retired.txt").read_text(encoding="utf-8") == "MY NEW LOCAL NOTES\n"
+    assert head(mine) == at and update.held(cand) is None
+
+
+def test_rollback_refuses_to_overwrite_an_ignored_file_at_a_restored_path(repos, cand):
+    pub, mine = repos
+    commit(pub, {"notes.txt": "tracked\n"}, "v1b")
+    sh(pub, "push", "-q", "origin", "HEAD:main")
+    update.apply(cand, repo=mine)
+    sh(pub, "rm", "-q", "notes.txt")
+    commit(pub, {".gitignore": "notes.txt\n"}, "stop tracking notes")
+    sh(pub, "push", "-q", "origin", "HEAD:main")
+    update.start(cand, repo=mine)
+    (mine / "notes.txt").write_text("mine, ignored\n", encoding="utf-8")
+    at = head(mine)
+    ok, _ = update.rollback(cand, repo=mine)
+    assert not ok and head(mine) == at
+    assert (mine / "notes.txt").read_text(encoding="utf-8") == "mine, ignored\n"
+
+
+@pytest.mark.parametrize("state", ["reserved", "submitting"])
+def test_apply_and_rollback_wait_for_a_live_application(repos, cand, state):
+    pub, mine = repos
+    publish(pub, {"README.md": "v2\n"}, "first")
+    update.start(cand, repo=mine)                                  # an update to roll back
+    publish(pub, {"README.md": "v3\n"}, "second")
+    att = cand / "applications" / "attempts"
+    att.mkdir(parents=True)
+    (att / "live.json").write_text(json.dumps({"company": "Acme", "role_title": "PMO", "state": state}))
+    log = (cand / "state" / "updates.jsonl").read_text(encoding="utf-8")
+    at = head(mine)
+    ok, lines = update.apply(cand, repo=mine)
+    assert not ok and "DEFERRED" in lines[0] and head(mine) == at
+    ok, lines = update.rollback(cand, repo=mine)
+    assert not ok and "ROLLBACK REFUSED" in lines[0] and head(mine) == at
+    assert (cand / "state" / "updates.jsonl").read_text(encoding="utf-8") == log
+    assert update.held(cand) is None
+
+
+def test_cli_apply_without_a_candidate(repos, monkeypatch, capsys):
+    pub, mine = repos
+    monkeypatch.setattr(update, "REPO", mine)
+    assert update.main(["apply"]) == 0
+    assert "UP TO DATE" in capsys.readouterr().out
+    new = publish(pub, {"README.md": "v2\n"}, "upstream")
+    assert update.main(["apply"]) == 0
+    assert "UPDATED" in capsys.readouterr().out and head(mine) == new
+
+
+def test_cli_apply_without_a_candidate_still_waits_for_its_live_application(repos, monkeypatch):
+    pub, mine = repos
+    publish(pub, {"README.md": "v2\n"}, "upstream")
+    att = mine / "candidate" / "applications" / "attempts"
+    att.mkdir(parents=True)
+    (att / "live.json").write_text(json.dumps({"company": "Acme", "role_title": "PMO", "state": "submitting"}))
+    monkeypatch.setattr(update, "REPO", mine)
+    at = head(mine)
+    assert update.main(["apply"]) == 1 and head(mine) == at
