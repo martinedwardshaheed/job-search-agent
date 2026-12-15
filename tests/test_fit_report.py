@@ -183,3 +183,87 @@ def test_an_invalid_report_records_nothing(fit):
     path = write(fit, data)
     assert check(fit, path)[0] == 2
     assert not (fit / "cv" / "fit" / "example_fit.status.json").exists()
+
+
+# ---- review of PR #22 ----------------------------------------------------------
+
+def irrelevant_cv(fit):
+    v = fit / "cv" / "variants" / "irrelevant.yaml"
+    v.write_text(yaml.safe_dump({
+        "key": "fabrikam_pmo_analyst", "company": "Fabrikam", "title": "Service Desk Analyst",
+        "summary": [{"text": "Resolved first-line incidents for enterprise customers under ITIL procedures.",
+                     "facts": ["experience.1.bullets.0"]}],
+        "experience": [{"employer": "Contoso Services", "bullets": [0, 1]}],
+        "sections": ["summary", "experience"]}), encoding="utf-8")
+    build(fit, "cv/variants/irrelevant.yaml")
+    data = report(fit)
+    data["variant"] = "cv/variants/irrelevant.yaml"
+    return data
+
+
+@pytest.mark.parametrize("on_cv,code,expect", [
+    ([], 11, "REVISE CV"),                                  # the control
+    ([""], 2, "blank, too short or not text"),              # the reviewer's probe
+    (["   "], 2, "blank, too short or not text"),
+    (["a"], 2, "blank, too short or not text"),
+    ([None], 2, "blank, too short or not text"),
+    ("Built Power BI dashboards", 2, "must be a list of text"),
+    ({"x": 1}, 2, "must be a list of text"),
+])
+def test_blank_or_malformed_on_cv_never_counts_as_shown(fit, on_cv, code, expect):
+    data = irrelevant_cv(fit)
+    for r in data["requirements"]:
+        if r["status"] == "met":
+            r["on_cv"] = on_cv
+            r["recommendation"] = "Show it: the profile has it, this CV leaves it out."
+    got, out = check(fit, write(fit, data))
+    assert got == code and expect in out, out
+    assert "VERDICT: FITS" not in out
+
+
+def compound_posting(fit, line):
+    text = POSTING.read_text(encoding="utf-8").replace("- Experience building dashboards in Power BI", f"- {line}")
+    save_posting(fit, text)
+
+
+def test_half_a_compound_requirement_is_not_coverage(fit):
+    line = "Must have experience building dashboards in Power BI and US citizenship"
+    compound_posting(fit, line)
+    data = report(fit)
+    req(data, "Experience building dashboards in Power BI")["quote"] = \
+        "Must have experience building dashboards in Power BI"
+    code, out = check(fit, write(fit, data))
+    assert code == 2 and "not accounted for" in out and "'us citizenship'" in out, out
+    # Quote the other condition too: it is assessed, and as eligibility it decides.
+    data["requirements"].append({"quote": "US citizenship", "kind": "eligibility", "status": "unmet",
+                                 "note": "Nationality on file is Exampleland."})
+    code, out = check(fit, write(fit, data))
+    assert code == 20 and "DO NOT APPLY" in out and "US citizenship" in out, out
+
+
+def test_several_quotes_may_cover_one_line_together(fit):
+    compound_posting(fit, "Experience building dashboards in Power BI, and Jira")
+    data = report(fit)
+    data["requirements"].append({"quote": "Jira", "kind": "mandatory", "status": "met",
+                                 "evidence": ["skills.tools"], "on_cv": ["Jira"]})
+    code, out = check(fit, write(fit, data))
+    assert code == 0 and "VERDICT: FITS" in out, out
+
+
+def test_an_ambiguous_posting_after_the_check_is_never_current(fit):
+    path = fit / "cv" / "fit" / "example_fit.yaml"
+    assert check(fit)[0] == 0
+    assert run_tool(F, "current", fit, path)[0] == 0
+    # A second requisition is saved at the same company and URL.
+    other = fit / "other.txt"
+    other.write_text("Another PMO role.\n- Minimum 8 years of experience\n", encoding="utf-8")
+    assert run_tool("tools/postings.py", "save", fit, "--company", "Fabrikam", "--role_title", "PMO Lead",
+                    "--job_url", URL, "--application_id", "REQ-121", "--file", other)[0] == 0
+    assert run_tool("tools/postings.py", "path", fit, "--company", "Fabrikam", "--role_title", "PMO Analyst",
+                    "--job_url", URL)[0] == 4
+    code, out = run_tool(F, "current", fit, path)
+    assert code == 3 and "STALE" in out and "ambiguous" in out, out
+    code, out = check(fit)
+    assert code == 2 and "ambiguous" in out
+    assert not (fit / "cv" / "fit" / "example_fit.status.json").exists()   # the old FITS is withdrawn
+    assert run_tool(F, "current", fit, path)[0] == 3
