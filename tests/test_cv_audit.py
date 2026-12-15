@@ -244,13 +244,22 @@ def test_quoting_or_warning_against_a_bad_claim_is_not_making_it(aud):
     a["findings"][0] |= {"quote": "Guaranteed interviews.", "finding": "The opening promises an outcome it can't back.",
                          "proposed_change": "Remove the unsupported promise and lead with PMO Analyst.",
                          "rationale": "Remove any wording that guarantees interviews."}
-    a["findings"][6]["rationale"] = "Do not claim that every ATS reads this layout; some parsers skip tables."
-    code, out = check(aud, a)
-    assert code == 10, out
+    for warning in ("Do not claim that every ATS reads this layout; some parsers skip tables.",
+                    "Never promise guaranteed interviews.", "Avoid saying every ATS accepts it."):
+        a["findings"][6]["rationale"] = warning
+        code, out = check(aud, a)
+        assert code == 10, (warning, out)
     # an affirmative claim is still refused, in any sentence
     for rationale, expect in (("Every ATS reads one column.", "a claim about every ATS"),
                               ("Clear layout. This guarantees interviews.", "a guarantee"),
-                              ("An ATS won't reject a one-column CV.", "won't reject")):
+                              ("An ATS won't reject a one-column CV.", "won't reject"),
+                              # a warning word elsewhere in the sentence exempts nothing (re-review)
+                              ("Every ATS will drop a two-column CV.", "a claim about every ATS"),
+                              ("Every ATS rejects unsupported layouts.", "a claim about every ATS"),
+                              # the reason given for a warning is still the audit's own claim
+                              ("Remove the tables because every ATS rejects them.", "a claim about every ATS"),
+                              ("Do not claim it reads well, since 80% of recruiters skip tables.",
+                               "an unsourced statistic")):
         a["findings"][6]["rationale"] = rationale
         code, out = check(aud, a)
         assert code == 2 and expect in out, (rationale, out)

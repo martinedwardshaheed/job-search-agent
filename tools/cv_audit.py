@@ -259,10 +259,23 @@ UNIVERSAL = [
 # Text the agent didn't author: the CV's own words and the candidate's answers. They
 # may contain the very claim a finding criticises.
 NOT_ASSERTED = {"quote", "answer", "section"}
-# A sentence that tells the candidate to take a claim out is a warning, not the claim.
-WARNING = re.compile(r"\b(remove|delete|drop|cut|strike|replace|reword|avoid|unsupported|unsupportable|"
-                     r"unproven|unverifiable)\b|\b(do not|don'?t|never)\s+(claim|say|promise|write|state|use)\b",
-                     re.I)
+# A warning names the claim it tells the candidate to take out: an imperative at the
+# start of the sentence ("Remove any wording that guarantees interviews") or an explicit
+# "do not claim ..." anywhere. Only that span is exempt, up to a reason ("because ...");
+# the rest of the sentence is checked like any other. A warning word elsewhere ("every
+# ATS will drop ...", "rejects unsupported layouts") exempts nothing.
+WARNING = re.compile(r"^\W*(?:please\s+)?(?:remove|delete|drop|cut|strike|replace|reword|avoid|take out)\b"
+                     r"|\b(?:do not|don'?t|never)\s+(?:claim|say|promise|write|state|imply|suggest)\b", re.I)
+REASON = re.compile(r"\b(?:because|since|as|so|given that|for)\b|[:,]\s+(?=\w+\s+(?:is|are|will|would|can))", re.I)
+
+
+def unwarned(sentence):
+    """The parts of a sentence that are the audit's own assertion."""
+    m = WARNING.search(sentence)
+    if not m:
+        return sentence
+    reason = REASON.search(sentence, m.end())
+    return sentence[:m.start()] + " " + (sentence[reason.start():] if reason else "")
 
 
 def strings(value, skip=()):
@@ -281,8 +294,9 @@ def assertions(audit):
     """The audit's own sentences that assert something (not quotes, not warnings)."""
     for s in strings(audit, NOT_ASSERTED):
         for sentence in re.split(r"(?<=[.!?;])\s+", s):
-            if sentence.strip() and not WARNING.search(sentence):
-                yield sentence
+            rest = unwarned(sentence)
+            if rest.strip():
+                yield rest
 
 
 def locate(candidate, path, what):
