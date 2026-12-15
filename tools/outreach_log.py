@@ -15,7 +15,8 @@ Names are matched on two keys:
   (ليلى and سارة stay two people; José keeps its accent), with case and separators
   normalised ("José García", "josé-garcía" and "JOSÉ_GARCÍA" are one key);
 - the ASCII key drops accents ("jose-garcia"), so a log written under a plain-ASCII
-  spelling is still found. Names with no Latin letters have no ASCII key.
+  spelling is still found. It exists only when every letter and digit is Latin once
+  accents are dropped: 王 Wei or ليلى have none, so 李 Wei never matches 王 Wei.
 
 `person` prints a history only when exactly one person matches. If more than one
 logged person could be the one asked for (an exact match plus a different spelling
@@ -50,9 +51,14 @@ def exact_key(text):
 
 
 def ascii_key(text):
-    """The plain-ASCII spelling (accents dropped); "" when nothing Latin is left."""
+    """The plain-ASCII spelling with accents dropped ("José" -> "jose"). Only when every
+    letter and digit survives that fold: if any non-ASCII letter or digit is left
+    (王 Wei, ليلى), there is no ASCII key, because dropping it would leave a different
+    name ("wei") that could match someone else."""
     t = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text or "").casefold())
-    t = "".join(ch for ch in t if not unicodedata.combining(ch)).encode("ascii", "ignore").decode()
+    t = "".join(ch for ch in t if not unicodedata.combining(ch))
+    if any(ch.isalnum() and not ch.isascii() for ch in t):
+        return ""
     return re.sub(r"[^a-z0-9]+", "-", t).strip("-")
 
 

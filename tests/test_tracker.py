@@ -583,3 +583,15 @@ def test_outreach_asks_for_confirmation_when_two_logged_people_could_match(cand)
     assert code == 0 and "2026-01-05-jose-garcia.md" in out and "josé" not in out, out
     code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "José García", "--exact")
     assert code == 0 and "2026-01-09-josé-garcía.md" in out and "jose-garcia.md" not in out, out
+
+
+def test_outreach_never_matches_a_different_name_through_a_lossy_ascii_spelling(cand):
+    """Dropping the surnames would leave "wei" for both: a single, wrong history."""
+    log(cand, "2026-12-15", "王-wei", "linkedin", "sent")
+    code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "李 Wei")
+    assert code == 0 and "王" not in out and "exact text" not in out, out
+    assert "No outreach logged" in out
+    code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "王 Wei")
+    assert code == 0 and "2026-12-15-王-wei.md" in out and "exact text" in out, out
+    code, out = run_tool("tools/outreach_log.py", "person", cand, "--name", "Wei")
+    assert "No exact match" in out and "王-wei" in out and "exact text" not in out, out
