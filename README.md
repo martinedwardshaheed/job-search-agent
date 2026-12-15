@@ -207,8 +207,17 @@ it doesn't assume.
    [Browser options](#browser-options)), and how they read your email and use
    LinkedIn (browser, connector/MCP, or not at all). You do every login yourself.
 6. **Guardrails:** how much the agents may do without asking (next section).
-7. **Your CV engine:** a clean generated template, or your own Word design. Then
-   your employer-neutral CV is built and you approve it.
+7. **Your CV audit:** before anything is built, your CV is reviewed against the roles
+   and markets you chose: positioning, clarity, relevance, evidence, dates, structure
+   and formatting (including what makes some systems misread the file). You get
+   prioritised recommendations, each with the section it's about and why, kept apart
+   from the facts only you can confirm. A missing figure is asked, never made up.
+   Nobody can promise a layout works with every applicant-tracking system, so the
+   audit doesn't.
+8. **Your CV engine:** a clean generated template, or your own Word design (with the
+   tradeoffs of keeping it). Then your employer-neutral CV is built and you approve it,
+   with the audit and any open questions in front of you. What you accepted, and what
+   stays unresolved, is kept for later tailoring.
 
 Everything personal is written to `candidate/`, which is **never committed to git**.
 
@@ -474,7 +483,7 @@ markets/                  market packs + _TEMPLATE.md
 playbooks/                proven methods: screening, platform quirks, documents,
                           outreach, pipeline maths, assessments & interviews
 templates/                blank profile, guardrails, targets, tracker, lessons, CV settings
-tools/                    build_cv · claims · docx_to_pdf · verify_cv · fit_report · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget
+tools/                    build_cv · claims · cv_audit · docx_to_pdf · verify_cv · fit_report · tracker · policy · outreach_log · postings · form_map · browser_setup · init_candidate · selftest · token_budget
 tools/bench/              mock application site and token benchmarks (docs/BENCHMARKS.md)
 examples/sample-candidate a FICTIONAL candidate for testing and as a worked example
 docs/ORCHESTRATION.md     how the pipeline, gates and loops fit together
