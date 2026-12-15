@@ -44,14 +44,17 @@ time. Looking at the part the step needs gives the same information for less.
 | Moment | Look at |
 |---|---|
 | A new page loads (first visit, or Next/Save took you to another page) | The whole page, once (you don't know its layout yet) |
-| Filling a form you've already seen | The form only: snapshot with `target` set to the form or section |
+| Filling a form you've already seen, and you need a fresh read | The form only: snapshot with `target` set to the form or section |
 | Finding one field or button | Search the live page for its label (`browser_find`) |
-| Next/Save/upload and the **same page** came back | Search the **whole page** for errors (`/error\|required\|invalid\|failed\|problem\|did not complete/i`), then the form. Errors often sit in a banner **outside** the form |
-| Review page before Submit, and the confirmation after it | The whole page, every time (the review checklist and rule 6 need it) |
+| Next/Save/upload and the **same page** came back | Search the **whole page** for errors (`/error\|required\|invalid\|failed\|problem\|did not complete/i`). Errors often sit in a banner **outside** the form. Then read the form only if that result leaves the next action unclear |
+| Review page before Submit, and the confirmation after it | The whole page, fresh, once per page. The same read serves the review checklist and the evidence (rule 6). Read it again only if the page changed |
 
 - **If a targeted read fails, comes back empty, or you aren't sure it shows the
   page as it is now, take a fresh whole-page snapshot.** A narrow read is a saving,
   never a reason to act on a guess.
+- **After the same page comes back, refs from earlier reads may be gone.** Act on a
+  ref from the newest live result (the error search usually returns the form's
+  current ref) or on a stable locator (label, role, name), never on an older ref.
 - `browser_find` always searches the **live** page; it can't be stale. Its `filename`
   only saves the results; it doesn't search an older file.
 - Playwright also saves the page after each action to `.playwright-mcp/page-*.yml`.
