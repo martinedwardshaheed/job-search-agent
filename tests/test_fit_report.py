@@ -158,10 +158,10 @@ def test_any_change_makes_the_check_stale(fit):
     assert current()[0] == 0
     # the variant, the profile, the report
     for f in (fit / "cv" / "variants" / "example_variant.yaml", fit / "profile.yaml", path):
-        before = f.read_text(encoding="utf-8")
-        f.write_text(before + "\n# edited\n", encoding="utf-8")
+        before = f.read_bytes()                      # bytes: the check hashes exact bytes
+        f.write_bytes(before + b"\n# edited\n")
         assert current()[0] == 3, f
-        f.write_text(before, encoding="utf-8")
+        f.write_bytes(before)
         assert current()[0] == 0, f
     # the posting is re-saved with different text
     save_posting(fit, POSTING.read_text(encoding="utf-8").replace("Minimum 3 years", "Minimum 5 years"))
