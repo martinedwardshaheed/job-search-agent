@@ -15,6 +15,8 @@ export interface DeskAPI {
  replay(runId:string,after:number):Promise<JournalEvent[]>;
  gmail():Promise<GmailSnapshot>;
  gmailAction(action:GmailAction):Promise<GmailSnapshot>;
+ calendar():Promise<CalendarSnapshot>;
+ calendarAction(action:CalendarAction):Promise<CalendarSnapshot>;
 }
 
 export type Provider = 'codex' | 'claude';
@@ -67,4 +69,13 @@ export interface StoreSnapshot {
  status:'ok'|'fresh'|'restored'|'damaged_fresh'|'newer';
  schema:number|null; supported:number; backups:StoreBackup[];
  restored:string|null; setAside:string|null; saved:string|null;
+}
+
+/** P7 read-only Calendar: job-related events only, no descriptions, attendees or links. */
+export type CalendarAction='connect'|'cancel'|'read'|'disconnect'|'revoke';
+export interface CalendarEvent {id:string; kind:'interview'|'assessment'|'recruiter_call'; title:string; start:string; end:string|null; allDay:boolean; location:string|null; online:boolean;}
+export interface CalendarSnapshot {
+ status:'not_configured'|'disconnected'|'connecting'|'saved'|'connected'|'reconnect';
+ scopes:string[]; busy:boolean; lastError:string|null;
+ events:CalendarEvent[]|null; otherEvents:number; readAt:string|null;
 }

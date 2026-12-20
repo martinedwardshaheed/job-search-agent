@@ -1,4 +1,4 @@
-# The Desk local shell · P1–P6
+# The Desk local shell · P1–P7
 
 P1 implements a local Electron shell with a fake runtime and a durable SQLite event journal. Start, advance, pause, resume and cancel a practice run. Reload history replays journal events. There are no provider calls, connector operations or external application writes in this phase.
 
@@ -278,3 +278,34 @@ See the [pilot guide](../../docs/desk/PILOT.md) for install, data locations, rol
 ### P6 limits
 
 No signed or packaged build, and no auto-update: these need a certificate and a distribution decision. Pilot sign-off is the developer's, using the checklist in the pilot guide. Real submissions stay disabled.
+
+## P7 read-only Calendar (Later · Calendar)
+
+Optional, and off without `DESK_GOOGLE_CLIENT_ID`. It has its own consent, separate from Gmail, for exactly one scope: `calendar.events.readonly`. It also has its own vault file, `connections/local.calendar.vault`, so revoking Calendar never touches Gmail.
+
+- **Shared consent module:** `src/google.ts` `GoogleAccount` has the same rules as P4: PKCE S256, a one-use expiring state, a one-callback `127.0.0.1` listener, a partial grant revoked and stored nothing, the refresh token in the OS vault and the access token in memory. `googleFetch` refreshes once on 401, backs off at most twice on 429 and refuses redirects. The P4 Gmail connector is unchanged; consolidating it onto `GoogleAccount` is a later cleanup.
+- **The only call:** `GET calendars/primary/events` for the next 14 days (`singleEvents`, `orderBy=startTime`, at most 100). It uses a `fields` mask that never requests descriptions or attendees.
+- **Local triage** (`classifyEvent`): only interviews, assessments and recruiter calls are kept, matched by title. Cancelled and other events are only counted. Meeting links are reduced to "online".
+- **Today** lists job events in the next 7 days right after stated deadlines. A dead grant shows *Calendar: reconnect needed*.
+- **No write path:** no create, update, respond or delete exists. IPC accepts only `connect`, `cancel`, `read`, `disconnect` and `revoke`.
+- **Test endpoints:** `DESK_GOOGLE_ENDPOINTS` may add `calendar` (and later `drive`) loopback URLs. Any service a test leaves out points at a closed loopback port, never at Google.
+
+**Verification:**
+
+- `test/calendar.test.cjs`:
+  - the scope on the consent URL
+  - job-only triage with no description, guest or link leaking
+  - the request parameters
+  - deny, partial grant and expiry
+  - refresh once, revoked grant and reconnect, revoke
+  - bounded throttling
+  - Today ordering, loopback-only overrides
+- `test/calendar-ui.test.cjs`: separate Gmail and Calendar consents (one scope each), events on Inbox and Today with private ones hidden, and revoking Calendar leaves Gmail connected. All calls are GET.
+
+**Limits:**
+
+- Tested against the loopback fake only; a real-calendar smoke test is still needed.
+- Primary calendar only.
+- Matching is by title words (English).
+- Event times are shown as Google returns them, converted to local time.
+- No reminders or notifications.

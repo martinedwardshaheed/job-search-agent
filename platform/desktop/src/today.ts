@@ -3,10 +3,10 @@
  * Deadlines first (as the mail worded them), then open actions, then attention items.
  * Each item names the screen where it is handled; nothing here acts.
  */
-import type { GmailSnapshot, PracticeHistory, PracticeRecord, PracticeSnapshot, RuntimeSnapshot } from './contracts';
+import type { CalendarSnapshot, GmailSnapshot, PracticeHistory, PracticeRecord, PracticeSnapshot, RuntimeSnapshot } from './contracts';
 
 export type Screen = 'today' | 'decisions' | 'live' | 'jobs' | 'inbox' | 'connections' | 'activity';
-export type TodayKind = 'deadline' | 'decision' | 'security_check' | 'recovery' | 'stopped' | 'connection' | 'warning';
+export type TodayKind = 'deadline' | 'event' | 'decision' | 'security_check' | 'recovery' | 'stopped' | 'connection' | 'warning';
 export interface TodayItem { key: string; kind: TodayKind; title: string; detail: string; screen: Screen; }
 
 const RUNTIME_NAMES = { codex: 'Codex', claude: 'Claude Code' } as const;
@@ -17,13 +17,22 @@ export function unsettled(history: PracticeHistory | null): PracticeRecord[] {
 }
 
 export function deriveToday(practice: PracticeSnapshot | null, history: PracticeHistory | null,
-  gmail: GmailSnapshot | null, runtimes: RuntimeSnapshot | null): TodayItem[] {
+  gmail: GmailSnapshot | null, runtimes: RuntimeSnapshot | null, calendar: CalendarSnapshot | null = null, now = Date.now()): TodayItem[] {
   const items: TodayItem[] = [];
   for (const mail of gmail?.items ?? []) {
     if (!mail.deadline) continue;
     items.push({ key: `deadline-${mail.id}`, kind: 'deadline', screen: 'inbox',
       title: `Deadline: ${mail.deadline}`,
       detail: `${mail.subject || '(no subject)'} — ${mail.from}${mail.suspicious ? ' · flagged as a possible scam' : ''}` });
+  }
+  // Job events in the next 7 days, soonest first (the calendar returns them in start order).
+  const EVENT_LABELS = { interview: 'Interview', assessment: 'Assessment', recruiter_call: 'Recruiter call' } as const;
+  for (const event of calendar?.events ?? []) {
+    const start = Date.parse(event.start);
+    if (Number.isNaN(start) || start > now + 7 * 864e5 || (event.end ? Date.parse(event.end) : start) < now) continue;
+    items.push({ key: `event-${event.id}`, kind: 'event', screen: 'inbox',
+      title: `${EVENT_LABELS[event.kind]}: ${event.title}`,
+      detail: `${event.allDay ? new Date(start).toLocaleDateString() + ' (all day)' : new Date(start).toLocaleString()}${event.online ? ' · online' : ''}${event.location ? ` · ${event.location}` : ''}` });
   }
   if (practice?.pending) {
     items.push({ key: `decision-${practice.pending.fingerprint.slice(0, 12)}`, kind: 'decision', screen: 'live',
@@ -48,6 +57,9 @@ export function deriveToday(practice: PracticeSnapshot | null, history: Practice
         title: `${RUNTIME_NAMES[connection.provider]}: ${connection.status === 'limited' ? 'usage limit reached' : 'connection error'}`,
         detail: connection.status === 'limited' ? 'Nothing is retried automatically.' : `Error code: ${connection.lastError ?? 'unknown'}` });
     }
+  }
+  if (calendar?.status === 'reconnect') {
+    items.push({ key: 'calendar', kind: 'connection', screen: 'inbox', title: 'Calendar: reconnect needed', detail: 'Only Calendar is paused.' });
   }
   if (gmail && (gmail.status === 'reconnect' || gmail.status === 'incompatible')) {
     items.push({ key: 'gmail', kind: 'connection', screen: 'inbox',
