@@ -57,3 +57,17 @@ header .badge { color:#7ee7d6; border-color:#7ee7d6; }
 h1,h2 { letter-spacing:-.035em; }
 .card { box-shadow:0 6px 24px #201f4806; }
 .seq { color:#815600; }
+
+.connections { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:16px; }
+.connection { min-width:0; border:1px solid var(--line); border-radius:12px; padding:16px; }
+.connection h3 { margin:0; font-size:1.1rem; }
+.connection h4 { margin:0; font-size:.9rem; }
+.connection dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.connection dd { font-size:1rem; }
+.status { border:1px solid var(--muted); border-radius:999px; padding:2px 12px; font-size:.8rem; color:var(--muted); }
+.status.connected { border-color:var(--teal); color:var(--teal); }
+.status.limited { border-color:#815600; color:#815600; }
+.status.error, .status.unavailable { border-color:var(--coral); color:var(--coral); }
+.success { color:var(--teal); font-weight:700; }
+.failure { color:var(--coral); }
+.hint { margin-bottom:0; font-size:.8rem; }

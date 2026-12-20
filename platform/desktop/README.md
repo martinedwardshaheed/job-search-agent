@@ -42,3 +42,21 @@ npm --prefix platform/desktop test
 The Electron test requires the P0 Playwright dependency and Electron's installed binary. Linux CI runs under Xvfb. Python acceptance tests cover replay, duplicate request IDs, stale revisions, transaction rollback, backup restoration and recovery at every unfinished phase. Electron acceptance tests exercise the actual shell, journal persistence, control buttons, renderer isolation and restart recovery.
 
 Provider adapters, live browser controls, candidate approvals and the full candidate workflow will be connected in later phases. P0 fixtures remain available independently.
+
+## P2 native runtime connections
+
+Sol implemented the native adapters, persistent token ledger, cancellation and migration. Dev Claude implemented the connection cards, usage display and named IPC integration.
+
+The shell can inspect an existing official Codex or Claude Code sign-in, run a small fixed subscription diagnostic, refresh reported limits and disconnect locally. It does not log the user out of a shared native client. Native sign-in itself is performed in the installed client. Authentication files and account identities never cross IPC.
+
+Check connection performs no model turn. Run subscription check consumes allowance and exposes no user-supplied prompt or command. It is a diagnostic capability, separate from the fake workflow. Real candidate orchestration and browser actions remain P3 work. There is no API billing fallback or provider switching.
+
+Codex reports its actual quota windows when available. Claude quota is displayed as unknown. Tokens are measured per canonical completed diagnostic, with duplicate request IDs counted once. Total input includes cache reads and writes. Cached input is not added to the total again. The ledger persists across restart and disconnect. Connection state is detached on startup and must be refreshed. Dollar costs are not shown for subscriptions.
+
+Only one runtime operation can be active. Locking the OS or closing the shell cancels its process tree. A timeout or failed request never retries automatically. Explicit paid-provider environment credentials are rejected by the subscription adapters. Managed policies can still prevent native operation.
+
+Validated locally with Codex 0.178.0-alpha.5 using ChatGPT Plus and Claude Code 2.1.353 using Claude Pro. Both completed fixed diagnostic tasks and returned measured usage. Codex quota access was available. No real applications or messages were sent.
+
+The diagnostic uses a disposable working directory and denies permission requests. Claude has no tools and no configured MCP servers. Codex uses read-only sandboxing with no intended tool operations. This diagnostic does not establish general Codex tool isolation for arbitrary prompts. P3 must prove that boundary before candidate tasks are exposed.
+
+Fresh sign-in orchestration, provider account changes, provider-native session resume and arbitrary task execution are outside this connection diagnostic. They must be tested before those controls are enabled. Current disconnect retains usage and does not revoke the native client's shared account.
