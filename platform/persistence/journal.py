@@ -38,6 +38,9 @@ def connect(path):
         db.execute('CREATE TABLE IF NOT EXISTS practice_runs(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS practice_events(run_id TEXT NOT NULL REFERENCES practice_runs(id), seq INTEGER NOT NULL, stamp TEXT NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(run_id,seq))')
         db.execute('CREATE TABLE IF NOT EXISTS practice_receipts(run_id TEXT PRIMARY KEY REFERENCES practice_runs(id), reference TEXT, outcome TEXT NOT NULL, evidence TEXT NOT NULL, stamp TEXT NOT NULL)')
+        # P9, additive (older builds ignore it): which approved Gmail drafts were created. Metadata
+        # only: a fingerprint prefix and a recipient count, never addresses, subjects or text.
+        db.execute('CREATE TABLE IF NOT EXISTS draft_log(id TEXT PRIMARY KEY, stamp TEXT NOT NULL, fp TEXT NOT NULL, recipients INTEGER NOT NULL, outcome TEXT NOT NULL)')
         db.execute('PRAGMA user_version=3')
     return db
 
@@ -191,6 +194,19 @@ def practice(db,req):
         db.commit();return result
     except Exception:db.rollback();raise
 
+def drafts(db,req):
+    op=req['op']
+    if op=='drafts.record':
+        fp,n,outcome,i=req.get('fp'),req.get('recipients'),req.get('outcome'),req.get('id')
+        if not (isinstance(fp,str) and re.match(r'^[0-9a-f]{12}$',fp)) or type(n) is not int or not 1<=n<=10 \
+                or outcome not in ('created','unverified') or not (isinstance(i,str) and re.match(r'^[0-9a-f-]{36}$',i)):
+            raise ValueError('INVALID_DRAFT_RECORD')
+        with db:db.execute('INSERT INTO draft_log VALUES(?,?,?,?,?)',(i,now(),fp,n,outcome))
+        return {'recorded':True}
+    if op=='drafts.list':
+        return {'drafts':[dict(r) for r in db.execute('SELECT stamp,fp,recipients,outcome FROM draft_log ORDER BY stamp DESC, rowid DESC LIMIT 20')]}
+    raise ValueError('INVALID_OPERATION')
+
 # ---- P6 store health: damaged files, data from a newer build, rotating backups
 BACKUP=re.compile(r'^desk-(daily|manual|pre-update)-v([0-9]{1,3})-([0-9]{8}T[0-9]{12}Z)\.sqlite3$')
 KEEP={'daily':7,'manual':7,'pre-update':3}
@@ -321,6 +337,7 @@ def main():
             elif op=='command':result=command(db,req['command'])
             elif op=='replay':result=replay(db,req['runId'],req['after'])
             elif isinstance(op,str) and op.startswith('practice.'):result=practice(db,req)
+            elif isinstance(op,str) and op.startswith('drafts.'):result=drafts(db,req)
             elif op=='backup':
                 with sqlite3.connect(sys.argv[2]) as target:db.backup(target)
                 result={'saved':True}

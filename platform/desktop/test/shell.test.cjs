@@ -9,7 +9,7 @@ test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {t
  try{
   let page=await launch();
   assert.equal(await page.evaluate(()=>typeof window.require),'undefined');
-  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['calendar','calendarAction','command','drive','driveAction','gmail','gmailAction','practice','practiceHistory','practiceState','replay','runtime','runtimes','snapshot','store','storeAction']);
+  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['calendar','calendarAction','command','draftLog','drafts','draftsAction','drive','driveAction','gmail','gmailAction','practice','practiceHistory','practiceState','replay','runtime','runtimes','snapshot','store','storeAction']);
   await assert.rejects(page.evaluate(()=>window.desk.command('fs.write',null,0)),/INVALID_REQUEST/);
   assert.equal((await page.evaluate(()=>window.desk.runtimes())).connections.length,2);
   await assert.rejects(page.evaluate(()=>window.desk.runtime('check','invalid')),/INVALID_REQUEST/);
@@ -40,6 +40,10 @@ test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {t
   // Drive: named actions; upload takes only a backup name, download only a Drive id; no delete exists.
   for(const args of [['delete','x'],['upload','../desk.sqlite3'],['download','a/b'],['upload'],['list','x']])await assert.rejects(page.evaluate(a=>window.desk.driveAction(...a),args),/INVALID_REQUEST/);
   await assert.rejects(page.evaluate(()=>window.desk.driveAction('connect')),/DRIVE_NOT_CONFIGURED/);
+  // Drafts: no send action exists; approve takes only a full fingerprint.
+  for(const args of [['send'],['send','x'],['approve','abc'],['approve'],['review','text'],['review',['a']]])await assert.rejects(page.evaluate(a=>window.desk.draftsAction(...a),args),/INVALID_REQUEST/);
+  await assert.rejects(page.evaluate(()=>window.desk.draftsAction('connect')),/DRAFTS_NOT_CONFIGURED/);
+  assert.deepEqual(await page.evaluate(()=>window.desk.draftLog()),[]);
   let s=await page.evaluate(()=>window.desk.snapshot());assert.equal(s.run,null);
   s=await page.evaluate(()=>window.desk.command('run.start',null,0));
   const id=s.run.id;

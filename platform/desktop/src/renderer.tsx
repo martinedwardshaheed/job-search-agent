@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CalendarAction, CalendarSnapshot, CommandType, DeskAPI, DriveAction, DriveSnapshot, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
+import type { CalendarAction, CalendarSnapshot, CommandType, DeskAPI, DraftLogEntry, DraftsAction, DraftsSnapshot, DriveAction, DriveSnapshot, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
 import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem } from './today';
 
 declare global {
@@ -301,6 +301,104 @@ const CALENDAR_NOTES: Record<string, string> = {
   CALENDAR_REVOKE_FAILED: 'Disconnected here, but Google could not confirm the revocation. You can remove access in your Google Account.',
 };
 const EVENT_KINDS: Record<CalendarEvent['kind'], string> = { interview: 'Interview', assessment: 'Assessment', recruiter_call: 'Recruiter call' };
+
+const DRAFTS_STATUS: Record<DraftsSnapshot['status'], string> = {
+  not_configured: 'Not configured', disconnected: 'Not connected', connecting: 'Waiting for Google…', saved: 'Saved (checks on next use)',
+  connected: 'Connected · drafts only', reconnect: 'Reconnect needed',
+};
+const DRAFTS_NOTES: Record<string, string> = {
+  DRAFTS_NOT_CONFIGURED: 'This installation has no Google OAuth client configured, so Gmail drafts stay off.',
+  DRAFTS_CONSENT_DENIED: 'Access was not granted in Google. Nothing was saved.',
+  DRAFTS_SCOPE_DENIED: 'Google did not grant permission to create drafts. Nothing was saved.',
+  DRAFTS_RECONNECT_REQUIRED: 'Google no longer accepts the saved access. Connect again; the draft was not created.',
+  DRAFT_RECIPIENTS_INVALID: 'Enter 1 to 10 different email addresses, separated by commas.',
+  DRAFT_SUBJECT_INVALID: 'Enter a subject on one line, up to 200 characters.',
+  DRAFT_BODY_INVALID: 'Enter the message, up to 20,000 characters.',
+  STALE_DECISION: 'That review is no longer current (changed, expired or already used). Review the message again.',
+  DRAFTS_UNVERIFIED: 'A draft was created, but Gmail’s copy did not show the same recipients and subject. Check it in Gmail before sending.',
+  DRAFTS_VAULT_UNAVAILABLE: 'No OS secret store is available to keep the drafts credential safely.',
+};
+
+function Drafts({ locked, onState }: { locked: boolean; onState?: (next: DraftsSnapshot) => void }) {
+  const [state, setState] = useState<DraftsSnapshot | null>(null);
+  const [log, setLog] = useState<DraftLogEntry[]>([]);
+  const [to, setTo] = useState('');
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    try { setState(await window.desk.drafts()); setLog(await window.desk.draftLog()); } catch (cause) { setError(errorCode(cause)); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (state) onState?.(state); }, [state, onState]);
+  async function act(action: DraftsAction, arg?: Parameters<DeskAPI['draftsAction']>[1]) {
+    if (busy && action !== 'cancel') return;
+    if (action !== 'cancel') setBusy(true);
+    setError('');
+    try {
+      const next = await window.desk.draftsAction(action, arg);
+      setState(next);
+      if (action === 'approve') { setLog(await window.desk.draftLog()); setTo(''); setSubject(''); setBody(''); }
+    } catch (cause) { setError(errorCode(cause)); await load(); } finally { if (action !== 'cancel') setBusy(false); }
+  }
+  const status = state?.status ?? 'disconnected';
+  const linked = ['connected', 'saved'].includes(status);
+  const usable = state !== null && !locked && status !== 'not_configured';
+  const code = error || state?.lastError || '';
+  const pending = state?.pending ?? null;
+  const recipients = to.split(',').map((a) => a.trim()).filter(Boolean);
+  return (
+    <section className="card drafts" aria-labelledby="drafts-title" aria-busy={busy}>
+      <div className="heading">
+        <h3 id="drafts-title">Gmail drafts · you send</h3>
+        <span className={`status ${status === 'connected' ? 'connected' : status === 'reconnect' ? 'error' : ''}`} role="status">{state ? DRAFTS_STATUS[status] : 'Loading…'}</span>
+      </div>
+      <p className="muted">Optional. After you approve the exact message, The Desk puts it in your Gmail drafts. It never sends: you read, edit and send it from Gmail. Google’s permission for drafts also covers sending, but The Desk has no way to send.</p>
+      {code && <p className="failure" role="alert">{DRAFTS_NOTES[code] ?? 'The drafts request could not be completed.'} Error code: {code}</p>}
+      {state?.created?.verified && <p className="success" role="status">Draft created in Gmail and checked. Open Gmail to read and send it.</p>}
+      <div className="controls" role="group" aria-label="Gmail drafts controls">
+        {status === 'connecting' ? <button onClick={() => void act('cancel')}>Cancel sign-in</button> : (
+          <button className="primary" disabled={!usable || busy || linked} onClick={() => void act('connect')}>{status === 'reconnect' ? 'Reconnect drafts' : 'Connect Gmail drafts'}</button>
+        )}
+        <button className="cancel" disabled={state === null || busy || !['connected', 'saved', 'reconnect'].includes(status)} onClick={() => void act('disconnect')}>Disconnect</button>
+        <button className="cancel" disabled={state === null || busy || !linked} onClick={() => void act('revoke')}>Disconnect and revoke access</button>
+      </div>
+      {linked && !pending && (
+        <form className="compose" aria-label="Write a draft" onSubmit={(e) => { e.preventDefault(); void act('review', { to: recipients, subject, body }); }}>
+          <label>To <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="name@example.com" autoComplete="off" /></label>
+          <label>Subject <input value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} /></label>
+          <label>Message <textarea value={body} rows={8} maxLength={20000} onChange={(e) => setBody(e.target.value)} /></label>
+          <button className="primary" type="submit" disabled={busy || locked}>Review the exact message</button>
+        </form>
+      )}
+      {pending && (
+        <div className="approval" role="region" aria-label="Draft awaiting approval">
+          <h4>Approve this exact draft?</h4>
+          <dl>
+            <dt>To</dt><dd>{pending.to.join(', ')}</dd>
+            <dt>Subject</dt><dd>{pending.subject}</dd>
+            <dt>Fingerprint</dt><dd><code>{pending.fingerprint.slice(0, 16)}</code> · {pending.bytes} bytes · valid until {new Date(pending.expires).toLocaleTimeString()}</dd>
+          </dl>
+          <pre className="draft-body">{pending.body}</pre>
+          <p className="muted">Approving creates one draft in your Gmail. It is not sent.</p>
+          <div className="controls">
+            <button className="primary" disabled={busy || locked} onClick={() => void act('approve', pending.fingerprint)}>Approve and create Gmail draft</button>
+            <button disabled={busy} onClick={() => void act('discard')}>Change or discard</button>
+          </div>
+        </div>
+      )}
+      {log.length > 0 && (
+        <>
+          <h4>Drafts created</h4>
+          <ul className="backups" aria-label="Drafts created">
+            {log.map((entry) => <li key={entry.stamp + entry.fp}><span>{new Date(entry.stamp).toLocaleString()} · {entry.recipients} recipient{entry.recipients === 1 ? '' : 's'} · <code>{entry.fp}</code></span><span className="muted">{entry.outcome === 'created' ? 'Checked in Gmail' : 'Not confirmed'}</span></li>)}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
 
 function Calendar({ locked, onState }: { locked: boolean; onState?: (next: CalendarSnapshot) => void }) {
   const [state, setState] = useState<CalendarSnapshot | null>(null);
@@ -934,6 +1032,7 @@ function App() {
   const [historyError, setHistoryError] = useState('');
   const [gmail, setGmail] = useState<GmailSnapshot | null>(null);
   const [calendar, setCalendar] = useState<CalendarSnapshot | null>(null);
+  const [drafts, setDrafts] = useState<DraftsSnapshot | null>(null);
   const [runtimes, setRuntimes] = useState<RuntimeSnapshot | null>(null);
   const [store, setStore] = useState<StoreSnapshot | null>(null);
   // Bumped after a restore: every screen remounts and reads the restored records.
@@ -954,7 +1053,7 @@ function App() {
   const restored = useCallback((next: StoreSnapshot) => {
     setStore(next);
     if (next.status === 'restored') {
-      setPractice(null); setRuntimes(null); setGmail(null); setCalendar(null);
+      setPractice(null); setRuntimes(null); setGmail(null); setCalendar(null); setDrafts(null);
       setGeneration((g) => g + 1);
       void refresh(); void loadHistory();
     }
@@ -988,7 +1087,7 @@ function App() {
   }, []);
 
   const locked = snapshot?.locked ?? false;
-  const items = deriveToday(practice, history, gmail, runtimes, calendar);
+  const items = deriveToday(practice, history, gmail, runtimes, calendar, Date.now(), drafts);
   const counts: Partial<Record<Screen, string>> = {
     today: items.length ? String(items.length) : '',
     decisions: practice?.pending ? '1' : '',
@@ -1049,6 +1148,7 @@ function App() {
             {title('inbox', 'Inbox')}
             <Gmail locked={locked} onState={setGmail} />
             <Calendar locked={locked} onState={setCalendar} />
+            <Drafts locked={locked} onState={setDrafts} />
           </section>
           <section className="screen" hidden={screen !== 'connections'} aria-labelledby="screen-connections-title">
             {title('connections', 'Connections')}
