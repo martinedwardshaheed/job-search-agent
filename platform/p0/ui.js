@@ -2,7 +2,7 @@ const key=location.hash.slice(1)||sessionStorage.getItem('desk-review');if(key)s
 async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key,...body?{'Content-Type':'application/json'}:{}},body:body?JSON.stringify(body):undefined});const data=await r.json();if(!r.ok)throw Error(data.error);return data}
 function error(e){document.querySelector('#status').textContent=e.message}
 async function refresh(){
- try{state=await api('/state');document.querySelector('#status').textContent='Control Â· '+state.owner+' Â· revision '+state.revision;document.querySelector('#url').textContent=state.url;
+ try{state=await api('/state');document.querySelector('#status').textContent='Control · '+state.owner+' · revision '+state.revision;document.querySelector('#url').textContent=state.url;
  const root=document.querySelector('#cards');root.replaceChildren();
  for(const a of state.pending.filter(a=>a.status==='pending'||a.status==='approved')){
   const card=document.createElement('article'),pre=document.createElement('pre');pre.textContent=JSON.stringify(a.payload,null,2);card.append(pre);

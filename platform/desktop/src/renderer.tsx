@@ -156,7 +156,7 @@ function Connections({ locked }: { locked: boolean }) {
     <section className="card" aria-labelledby="connections-title" aria-busy={busy}>
       <h2 id="connections-title">AI connections</h2>
       <p className="muted">Uses your existing subscriptions through the installed official clients. These connections do not drive the demo workflow below.</p>
-      <p className="muted" role="status">{busy ? 'A connection operation is in progressâ€¦' : ''}</p>
+      <p className="muted" role="status">{busy ? 'A connection operation is in progress…' : ''}</p>
       {actionError && <p className="failure" role="alert">The connection request could not be completed. Error code: {actionError}</p>}
       {loadError && (
         <p className="failure" role="alert">
@@ -350,10 +350,10 @@ function Practice({ locked }: { locked: boolean }) {
     <section className="card practice" aria-labelledby="practice-title" aria-busy={busy}>
       <div className="heading">
         <h2 id="practice-title">Practice application</h2>
-        <span className="status">Local practice portal Â· fictional data</span>
+        <span className="status">Local practice portal · fictional data</span>
       </div>
       <p className="muted">A rehearsal against a practice portal on this computer, using made-up applicant details. Nothing is sent to a real employer.</p>
-      <p className="muted" role="status">{busy ? 'A practice action is in progressâ€¦' : ''}</p>
+      <p className="muted" role="status">{busy ? 'A practice action is in progress…' : ''}</p>
       {actionError && <p className="failure" role="alert">The practice action could not be completed. Check the current state before trying again. Error code: {actionError}</p>}
       {loadError && (
         <p className="failure" role="alert">
@@ -367,7 +367,7 @@ function Practice({ locked }: { locked: boolean }) {
       )}
 
       {state === null ? (
-        <p>{loadError ? <button onClick={() => void load()}>Retry</button> : 'Loadingâ€¦'}</p>
+        <p>{loadError ? <button onClick={() => void load()}>Retry</button> : 'Loading…'}</p>
       ) : (
         <dl role="status">
           <div><dt>Phase</dt><dd>{state.phase}</dd></div>
@@ -499,7 +499,7 @@ function App() {
           <p className="eyebrow">Midnight &amp; Honey</p>
           <h1>The Desk</h1>
         </div>
-        <p className="badge">Demo workflow Â· fake runtime</p>
+        <p className="badge">Demo workflow · fake runtime</p>
       </header>
 
       <main aria-busy={busy}>
@@ -521,7 +521,7 @@ function App() {
         <section className="card" aria-labelledby="run-title">
           <h2 id="run-title">Current run (demo)</h2>
           <p className="muted">Simulated by a local fake runtime. It takes no external actions; live workflow automation is not available yet.</p>
-          {snapshot === null ? <p>{error ? 'Run state is unavailable.' : 'Loadingâ€¦'}</p> : run === null ? (
+          {snapshot === null ? <p>{error ? 'Run state is unavailable.' : 'Loading…'}</p> : run === null ? (
             <p>No run yet. Start the demo to walk through a simulated application.</p>
           ) : (
             <>
@@ -562,7 +562,7 @@ function App() {
                   <strong>{event.type}</strong>
                   <time dateTime={event.timestampUtc}>{event.timestampUtc}</time>
                   {Object.keys(event.redactedBody).length > 0 && (
-                    <span className="body">{Object.entries(event.redactedBody).map(([key, value]) => `${key}: ${value}`).join(' Â· ')}</span>
+                    <span className="body">{Object.entries(event.redactedBody).map(([key, value]) => `${key}: ${value}`).join(' · ')}</span>
                   )}
                 </li>
               ))}
