@@ -9,7 +9,7 @@ test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {t
  try{
   let page=await launch();
   assert.equal(await page.evaluate(()=>typeof window.require),'undefined');
-  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['calendar','calendarAction','command','draftLog','drafts','draftsAction','drive','driveAction','gmail','gmailAction','practice','practiceHistory','practiceState','replay','runtime','runtimes','snapshot','store','storeAction']);
+  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['calendar','calendarAction','command','draftLog','drafts','draftsAction','drive','driveAction','gmail','gmailAction','phone','phoneAction','practice','practiceHistory','practiceState','replay','runtime','runtimes','snapshot','store','storeAction']);
   await assert.rejects(page.evaluate(()=>window.desk.command('fs.write',null,0)),/INVALID_REQUEST/);
   assert.equal((await page.evaluate(()=>window.desk.runtimes())).connections.length,2);
   await assert.rejects(page.evaluate(()=>window.desk.runtime('check','invalid')),/INVALID_REQUEST/);
@@ -44,6 +44,9 @@ test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {t
   for(const args of [['send'],['send','x'],['approve','abc'],['approve'],['review','text'],['review',['a']]])await assert.rejects(page.evaluate(a=>window.desk.draftsAction(...a),args),/INVALID_REQUEST/);
   await assert.rejects(page.evaluate(()=>window.desk.draftsAction('connect')),/DRAFTS_NOT_CONFIGURED/);
   assert.deepEqual(await page.evaluate(()=>window.desk.draftLog()),[]);
+  // Phone view: off by default; named actions only; revoke takes a device id.
+  assert.equal((await page.evaluate(()=>window.desk.phone())).status,'off');
+  for(const args of [['approve'],['revoke'],['revoke','../x'],['start','x'],['code','1']])await assert.rejects(page.evaluate(a=>window.desk.phoneAction(...a),args),/INVALID_REQUEST/);
   let s=await page.evaluate(()=>window.desk.snapshot());assert.equal(s.run,null);
   s=await page.evaluate(()=>window.desk.command('run.start',null,0));
   const id=s.run.id;

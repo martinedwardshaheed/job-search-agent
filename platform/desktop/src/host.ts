@@ -5,13 +5,15 @@ import {mkdirSync} from 'node:fs';
 import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot,PracticeHistory,StoreAction,StoreSnapshot} from './contracts';
 import {PracticeController,PRACTICE_MODES,type PracticeMode} from './practice';
 import {GmailConnector,MemoryVault,endpointsFrom,type Vault} from './gmail';
-import type {GmailAction,GmailSnapshot,CalendarAction,CalendarSnapshot,DriveAction,DriveSnapshot,DraftsAction,DraftsSnapshot,DraftInput,DraftLogEntry} from './contracts';
+import type {GmailAction,GmailSnapshot,CalendarAction,CalendarSnapshot,DriveAction,DriveSnapshot,DraftsAction,DraftsSnapshot,DraftInput,DraftLogEntry,PhoneAction,PhoneSnapshot,PhoneStatus} from './contracts';
 import {CalendarConnector} from './calendar';
 import {DriveConnector} from './drive';
 import {DraftsConnector} from './drafts';
+import {PhoneServer} from './phone';
+import {deriveToday} from './today';
 import {apisFrom} from './google';
 /** Each Google capability has its own grant and vault file. */
-export type VaultFor=(provider:'calendar'|'drive'|'drafts')=>Vault;
+export type VaultFor=(provider:'calendar'|'drive'|'drafts'|'phone')=>Vault;
 export class Host {
  private locked=false;
  private runtimeChild:ChildProcess|null=null;
@@ -23,6 +25,7 @@ export class Host {
  private calendarConnector:CalendarConnector|null=null;
  private driveConnector:DriveConnector|null=null;
  private draftsConnector:DraftsConnector|null=null;
+ private phoneServer:PhoneServer|null=null;
  /** What the store's startup check found. In 'newer' mode only store operations run. */
  private storeHealth:StoreSnapshot;
  constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python',private gmailVault:Vault=new MemoryVault(),private openExternal:(url:string)=>Promise<void>=async()=>{throw Error('GMAIL_BROWSER_UNAVAILABLE')},private vaultFor:VaultFor=()=>new MemoryVault()){
@@ -142,6 +145,31 @@ export class Host {
   if(this.locked&&!['cancel','discard','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
   return this.draftsHost().act(action,arg);
  }
+ /** Phone view (P10). Only Today's titles, computed here from current state, without starting anything. */
+ private phoneHost():PhoneServer{
+  return this.phoneServer??=new PhoneServer({vault:this.vaultFor('phone'),bind:process.env.DESK_PHONE_BIND==='127.0.0.1'?'127.0.0.1':undefined,
+   status:()=>this.phoneStatus()});
+ }
+ phoneStatus():PhoneStatus{
+  const updated=new Date().toISOString();
+  if(this.locked)return {locked:true,updated,items:[]};
+  const quiet=<T,>(f:()=>T):T|null=>{try{return f()}catch{return null}};
+  const items=deriveToday(this.practiceController?.snapshot()??null,quiet(()=>this.practiceHistory()),quiet(()=>this.gmail()),quiet(()=>this.runtimes()),
+   quiet(()=>this.calendar()),Date.now(),quiet(()=>this.drafts()));
+  return {locked:false,updated,items:items.map(({kind,title})=>({kind,title}))};
+ }
+ phone():PhoneSnapshot{return this.phoneHost().snapshot()}
+ async phoneAction(action:PhoneAction,arg?:string):Promise<PhoneSnapshot>{
+  const p=this.phoneHost();
+  if(this.locked&&!['stop','revoke','reset'].includes(action))throw Error('SESSION_LOCKED');
+  if(action==='start')return p.start();
+  if(action==='stop')return p.stop();
+  if(action==='code')return p.newCode();
+  if(action==='revoke')return p.revoke(String(arg));
+  if(action==='reset')return p.reset();
+  throw Error('INVALID_REQUEST');
+ }
+ async closePhone():Promise<void>{await this.phoneServer?.stop()}
  draftLog():DraftLogEntry[]{return (this.call({op:'drafts.list'}) as {drafts:DraftLogEntry[]}).drafts}
  async driveAction(action:DriveAction,arg?:string):Promise<DriveSnapshot>{
   if(this.locked&&!['cancel','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');

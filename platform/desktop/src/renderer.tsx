@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CalendarAction, CalendarSnapshot, CommandType, DeskAPI, DraftLogEntry, DraftsAction, DraftsSnapshot, DriveAction, DriveSnapshot, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
+import type { CalendarAction, CalendarSnapshot, CommandType, DeskAPI, PhoneAction, PhoneSnapshot, DraftLogEntry, DraftsAction, DraftsSnapshot, DriveAction, DriveSnapshot, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
 import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem } from './today';
 
 declare global {
@@ -94,6 +94,69 @@ function ConnectionCard({ provider, name, connection, disabled, onAction }: {
       </div>
       <p id={hintId} className="muted hint">Running a subscription check consumes some of your {name} subscription allowance.</p>
     </article>
+  );
+}
+
+const PHONE_NOTES: Record<string, string> = {
+  PHONE_NO_NETWORK: 'This computer has no private network address (home or office Wi-Fi), so the phone view cannot start.',
+  PHONE_LISTEN_FAILED: 'The phone view could not listen on this network. A firewall may be blocking it.',
+  PHONE_VAULT_UNAVAILABLE: 'No OS secret store is available to keep the phone view’s keys safely.',
+  PHONE_OFF: 'Turn the phone view on first.',
+};
+
+function PhoneView({ locked }: { locked: boolean }) {
+  const [state, setState] = useState<PhoneSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => { try { setState(await window.desk.phone()); } catch (cause) { setError(errorCode(cause)); } }, []);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);        // devices pairing and codes expiring
+    return () => window.clearInterval(timer);
+  }, [load]);
+  async function act(action: PhoneAction, arg?: string) {
+    if (busy) return;
+    setBusy(true); setError('');
+    try { setState(await window.desk.phoneAction(action, arg)); } catch (cause) { setError(errorCode(cause)); await load(); } finally { setBusy(false); }
+  }
+  const on = state?.status === 'on';
+  const code = error || state?.lastError || '';
+  return (
+    <section className="card phone" aria-labelledby="phone-title" aria-busy={busy}>
+      <div className="heading">
+        <h3 id="phone-title">Phone view · read only</h3>
+        <span className={`status ${on ? 'connected' : ''}`} role="status">{state ? (on ? 'On · this network only' : 'Off') : 'Loading…'}</span>
+      </div>
+      <p className="muted">Optional. Shows Today’s list on your own phone while it is on the same Wi-Fi. The phone cannot approve, start, stop or send anything, and no account credentials go to it. When The Desk is locked, the phone shows only that it is locked.</p>
+      {code && <p className="failure" role="alert">{PHONE_NOTES[code] ?? 'The phone view request could not be completed.'} Error code: {code}</p>}
+      <div className="controls" role="group" aria-label="Phone view controls">
+        {on ? <button className="cancel" disabled={busy} onClick={() => void act('stop')}>Turn off</button>
+          : <button className="primary" disabled={busy || locked || state === null} onClick={() => void act('start')}>Turn on phone view</button>}
+        <button disabled={busy || locked || !on} onClick={() => void act('code')}>Pair a phone</button>
+        <button className="cancel" disabled={busy || state === null} onClick={() => void act('reset')}>Forget all phones</button>
+      </div>
+      {on && state?.url && (
+        <div className="approval" role="region" aria-label="How to open it on the phone">
+          <dl>
+            <dt>Address</dt><dd><code>{state.url}</code></dd>
+            <dt>Certificate</dt><dd><code className="fingerprint">{state.fingerprint}</code></dd>
+            {state.code && <><dt>Pairing code</dt><dd><strong className="pair-code">{state.code.value}</strong> · valid until {new Date(state.code.expires).toLocaleTimeString()} · one use</dd></>}
+          </dl>
+          <p className="muted">The phone’s browser will warn that the certificate is not trusted, because it was made by this computer. Continue only if the certificate’s SHA-256 fingerprint in the phone’s browser matches the one above.</p>
+        </div>
+      )}
+      {state && state.devices.length > 0 && (
+        <>
+          <h4>Paired phones</h4>
+          <ul className="backups" aria-label="Paired phones">
+            {state.devices.map((d) => (
+              <li key={d.id}><span>{d.name} · last seen {new Date(d.lastSeen).toLocaleString()} · expires {new Date(d.expires).toLocaleDateString()}</span>
+                <button className="cancel" disabled={busy} onClick={() => void act('revoke', d.id)}>Remove</button></li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -1153,6 +1216,7 @@ function App() {
           <section className="screen" hidden={screen !== 'connections'} aria-labelledby="screen-connections-title">
             {title('connections', 'Connections')}
             <Connections locked={locked} onState={setRuntimes} />
+            <PhoneView locked={locked} />
             <p className="muted">Gmail: {gmail ? GMAIL_STATUS[gmail.status] : 'Unknown'}. <button onClick={() => go('inbox')}>Manage Gmail in Inbox</button></p>
           </section>
           <section className="screen" hidden={screen !== 'activity'} aria-labelledby="screen-activity-title">

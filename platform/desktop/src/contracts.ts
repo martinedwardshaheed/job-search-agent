@@ -18,6 +18,8 @@ export interface DeskAPI {
  calendar():Promise<CalendarSnapshot>;
  drive():Promise<DriveSnapshot>;
  drafts():Promise<DraftsSnapshot>;
+ phone():Promise<PhoneSnapshot>;
+ phoneAction(action:PhoneAction,arg?:string):Promise<PhoneSnapshot>;
  draftsAction(action:DraftsAction,arg?:DraftInput|string):Promise<DraftsSnapshot>;
  draftLog():Promise<DraftLogEntry[]>;
  driveAction(action:DriveAction,arg?:string):Promise<DriveSnapshot>;
@@ -105,3 +107,13 @@ export interface DraftsSnapshot {
  created:{id:string; fingerprint:string; verified:boolean; at:string}|null;
 }
 export interface DraftLogEntry {stamp:string; fp:string; recipients:number; outcome:'created'|'unverified';}
+
+/** P10 phone view: read-only status on the person's own phone over the local network. */
+export type PhoneAction='start'|'stop'|'code'|'revoke'|'reset';
+export interface PhoneDevice {id:string; name:string; created:string; lastSeen:string; expires:string;}
+export interface PhoneSnapshot {
+ status:'off'|'on'; url:string|null; fingerprint:string|null; lastError:string|null;
+ code:{value:string; expires:string}|null; devices:PhoneDevice[];
+}
+/** What the phone page shows: Today's titles only, nothing when locked. */
+export interface PhoneStatus {locked:boolean; updated:string; items:{kind:string; title:string}[];}

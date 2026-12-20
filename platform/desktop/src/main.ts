@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, shell, type
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CalendarAction, CommandType, DraftInput, DraftsAction, DriveAction, GmailAction, PracticeAction, Provider, RuntimeAction, StoreAction } from './contracts';
+import type { CalendarAction, CommandType, DraftInput, DraftsAction, PhoneAction, DriveAction, GmailAction, PracticeAction, Provider, RuntimeAction, StoreAction } from './contracts';
 import { MemoryVault } from './gmail';
 import { Host } from './host';
 import { SafeStorageVault } from './vault';
@@ -16,6 +16,8 @@ const BACKUP_NAME = /^desk-(daily|manual|pre-update)-v[0-9]{1,3}-[0-9]{8}T[0-9]{
 const CALENDAR_ACTIONS: ReadonlySet<string> = new Set<CalendarAction>(['connect', 'cancel', 'read', 'disconnect', 'revoke']);
 const DRAFTS_PLAIN: ReadonlySet<string> = new Set<DraftsAction>(['connect', 'cancel', 'discard', 'disconnect', 'revoke']);
 const SHA256 = /^[0-9a-f]{64}$/;
+const PHONE_PLAIN: ReadonlySet<string> = new Set<PhoneAction>(['start', 'stop', 'code', 'reset']);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DRIVE_ID = /^[A-Za-z0-9_-]{10,128}$/;
 const DRIVE_PLAIN: ReadonlySet<string> = new Set<DriveAction>(['connect', 'cancel', 'list', 'disconnect', 'revoke']);
 const GMAIL_ACTIONS: ReadonlySet<string> = new Set<GmailAction>(['connect', 'cancel', 'read', 'disconnect', 'revoke']);
@@ -112,6 +114,13 @@ function registerIpc(): void {
     if (args.length === 1 && typeof action === 'string' && DRIVE_PLAIN.has(action)) return desk.driveAction(action as DriveAction);
     if (args.length === 2 && action === 'upload' && typeof arg === 'string' && BACKUP_NAME.test(arg)) return desk.driveAction('upload', arg);
     if (args.length === 2 && action === 'download' && typeof arg === 'string' && DRIVE_ID.test(arg)) return desk.driveAction('download', arg);
+    return invalid();
+  });
+  handle('desk:phone', (desk, args) => (args.length === 0 ? desk.phone() : invalid()));
+  handle('desk:phoneAction', (desk, args) => {
+    const [action, arg] = args;
+    if (args.length === 1 && typeof action === 'string' && PHONE_PLAIN.has(action)) return desk.phoneAction(action as PhoneAction);
+    if (args.length === 2 && action === 'revoke' && typeof arg === 'string' && UUID.test(arg)) return desk.phoneAction('revoke', arg);
     return invalid();
   });
   handle('desk:drafts', (desk, args) => (args.length === 0 ? desk.drafts() : invalid()));
@@ -217,7 +226,7 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault();
     practiceClosed = true;
     const failed = (error: unknown) => console.error(`Desk practice close failed: ${safeCode(error)}`);
-    void host.closePractice().catch(failed).finally(() => app.quit());
+    void Promise.allSettled([host.closePractice().catch(failed), host.closePhone()]).finally(() => app.quit());
   });
 
   app.whenReady().then(() => {
@@ -228,7 +237,7 @@ if (!app.requestSingleInstanceLock()) {
     // DESK_TEST_MEMORY_VAULT keeps the Gmail token in memory only (tests on machines without an OS secret store).
     const memory = process.env.DESK_TEST_MEMORY_VAULT === '1';
     const vault = memory ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'));
-    const vaultFor = (provider: 'calendar' | 'drive' | 'drafts') => (memory ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'), 'local', provider));
+    const vaultFor = (provider: 'calendar' | 'drive' | 'drafts' | 'phone') => (memory ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'), 'local', provider));
     host = new Host(join(app.getPath('userData'), 'desk.sqlite3'), undefined, vault, (url) => shell.openExternal(url), vaultFor);
     if (powerMonitor.getSystemIdleState(60) === 'locked') setLocked(true);
     powerMonitor.on('lock-screen', () => {

@@ -13,6 +13,8 @@ const desk: DeskAPI = {
   calendarAction: (action) => ipcRenderer.invoke('desk:calendarAction', action),
   drive: () => ipcRenderer.invoke('desk:drive'),
   driveAction: (action, arg) => (arg === undefined ? ipcRenderer.invoke('desk:driveAction', action) : ipcRenderer.invoke('desk:driveAction', action, arg)),
+  phone: () => ipcRenderer.invoke('desk:phone'),
+  phoneAction: (action, arg) => (arg === undefined ? ipcRenderer.invoke('desk:phoneAction', action) : ipcRenderer.invoke('desk:phoneAction', action, arg)),
   drafts: () => ipcRenderer.invoke('desk:drafts'),
   draftLog: () => ipcRenderer.invoke('desk:draftLog'),
   draftsAction: (action, arg) => (arg === undefined ? ipcRenderer.invoke('desk:draftsAction', action) : ipcRenderer.invoke('desk:draftsAction', action, arg)),
