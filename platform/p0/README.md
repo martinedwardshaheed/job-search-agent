@@ -58,3 +58,14 @@ The browser form test and candidate-policy tests provide complementary evidence.
 Dependencies are locked to Playwright 1.61.0 and its installed Chromium revision 1228. Node 22 and Python 3.13 are the CI environment. Browser tests run on Windows and Linux. Read-only preflight and live tests require an installed official Codex client.
 
 The existing design handoff CI passed all four jobs for f0ef1d2. This branch adds separate Windows and Linux browser jobs. Merge requires all current checks to pass.
+
+
+## Claude Code extension
+
+Run python platform/p0/claude_probe.py to check native sign-in and one metered subscription turn. This requires official Claude Code 2.1.353 and native claude.ai authentication. It refuses explicit API or OAuth credentials in the environment, selects no API fallback and never logs account identity or tokens.
+
+Validated locally with a Pro subscription. One stream-json can_use_tool request was declined and no marker file was created. The request channel requires --permission-prompts host plus --permission-prompt-tool stdio on this version. The isolated fixture explicitly enables Bash to exercise denial. Production browser adapters expose only scoped broker tools.
+
+claude.cjs maps permission requests to the existing review interface. Tests approve and decline fictional native requests through actual buttons and reject unknown tools. These fixture acceptance checks authorize no real command. Candidate approvals remain terminal-confirmed. The existing policy is unchanged.
+
+The local broker enforces separate capabilities and exclusive ownership among its clients. Runtime environment cleanup, ledger metadata and a permission card cannot independently prove candidate consent. A future human approval service needs full fingerprints, session authentication, revision binding, single use and tests against model access before any terminal fallback is removed.

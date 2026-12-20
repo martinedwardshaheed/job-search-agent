@@ -23,6 +23,22 @@ test('human review UI, private browser, upload recovery and one submission', {ti
    await require('./native_live.cjs').nativeTurn(broker,review,temp);
    assert.equal(fs.existsSync(path.join(temp,'native-marker.txt')),false);
   }
+  const {dispatchClaude}=require('./claude.cjs');
+  for(const allow of [true,false]){
+   let response;
+   const incoming={type:'control_request',request_id:'claude-fixture-'+allow,request:{subtype:'can_use_tool',tool_name:'Bash',tool_use_id:'fixture',input:{command:'Claude review '+allow}}};
+   const handling=dispatchClaude(incoming,broker,m=>response=m);
+   incoming.request.input.command='Changed after review';
+   await review.reload();
+   await review.locator('article').filter({hasText:'Claude review '+allow}).getByRole('button',{name:allow?'Approve once':'Decline',exact:true}).click();
+   await handling;
+   assert.equal(response.response.request_id,incoming.request_id);
+   assert.equal(response.response.response.behavior,allow?'allow':'deny');
+   if(allow)assert.equal(response.response.response.updatedInput.command,'Claude review '+allow);
+  }
+  let unknown;
+  await dispatchClaude({type:'control_request',request_id:'unknown',request:{subtype:'can_use_tool',tool_name:'Unregistered'}},broker,m=>unknown=m);
+  assert.equal(unknown.response.response.behavior,'deny');
   const runtimeRequest={method:'item/commandExecution/requestApproval',params:{threadId:'fixture-thread',turnId:'fixture-turn',itemId:'fixture-item',command:'write fixture only',cwd:temp}};
   const nativeAccepted=broker.nativeApproval(runtimeRequest);
   await review.reload();await review.locator('article').filter({hasText:'write fixture only'}).getByRole('button',{name:'Approve once',exact:true}).click();
