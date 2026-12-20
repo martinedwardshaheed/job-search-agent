@@ -1,6 +1,6 @@
 # The Desk · developer implementation plan
 
-**Decision record · 20 December 2026** · Windows first · one candidate per installation · subscription first · Codex and Claude Code behind equal adapter contracts ([proposed revision](#two-runtimes-one-desk))
+**Decision record · 20 December 2026** · Windows first · one candidate per installation · subscription first · Codex and Claude Code behind equal adapter contracts ([two runtimes, one Desk](#two-runtimes-one-desk))
 
 Start by opening [Midnight & Honey](index.html) locally in a browser. Use **Tour → Choose provider & connections**, then onboarding. Choose a shortlist, review files, edit an answer, watch the form, complete the simulated handoff and inspect the receipt. Try a limit during filling, disconnect Gmail and exercise all five recovery cases. Stage shortcuts and refresh reset demo data. [API planner](api-planner.html) is a separate optional cost exercise. Download both files together if using GitHub.
 
@@ -8,7 +8,7 @@ These are standalone fictional UX fixtures. There is no account sign-in, network
 
 ## Two runtimes, one Desk
 
-*Proposed revision, 20 December 2026, for review on branch `desk-codex-and-claude`. It changes how the runtime and approvals work and leaves the rest of this plan as it was.*
+*Revision adopted 20 December 2026. It changes how the runtime and approvals work and leaves the rest of this plan as it was. The one-card approval in step 3 below stays a proposal until its service is built and tested.*
 
 The Desk runs the same repository workflow on **Codex** or **Claude Code**, chosen by the candidate at setup. Both target the candidate's own subscription through the official client. P0 evidence must identify the tested client, account type and supported behaviors before enabling either adapter. The renderer, host, broker, policy, tracker, live browser and approval card are the same for both; only the runtime adapter differs.
 
@@ -17,7 +17,7 @@ The Desk runs the same repository workflow on **Codex** or **Claude Code**, chos
 | Official client | `codex app-server` over local stdio | `claude` CLI run headless with `--input-format stream-json --output-format stream-json` |
 | Sign-in | ChatGPT sign-in through `account/login/start`, as in [Codex](#codex) | Native sign-in done by the candidate in the official client. Desk only reads status and never touches credentials |
 | Repository rules | `AGENTS.md`, `.codex/`, `.agents/skills/` | `CLAUDE.md`, `.claude/` (kept in step by [sync_codex](../../tools/sync_codex.py)) |
-| Tool permission requests | App Server approval requests, answered by the broker | `--permission-prompt-tool` set to the broker's MCP tool, answered by the broker |
+| Tool permission requests | App Server approval requests, answered by the broker | `can_use_tool` control requests over stream-json, using `--permission-prompts host` with `--permission-prompt-tool stdio` (validated on 2.1.353), answered by the broker |
 | Usage limits | `account/rateLimits/*` | From error and result messages. Show unknown when absent |
 | Pause and resume | Interrupt the turn, resume the thread ID | Interrupt the process, resume with the session ID |
 
@@ -32,7 +32,7 @@ Today `policy.py approve` behaves differently per runtime: Codex always refuses 
 5. The runtime runs `policy.py check` again, gets ALLOW, and continues. The final action still uses `check --consume`.
 6. Required acceptance criteria for that future service include rejected agent capabilities, duplicate clicks, expired sessions, forged provenance, changed attachment bytes, cross-workspace requests and stale decisions. A ledger label or session ID alone proves no human consent. No endpoint in P0 records candidate approval. The runtime must never reach step 3. `policy.py approve` stays off every allow list and rule file, the broker refuses any runtime request to run it, and no tool exposed to the model records approvals.
 
-If the fingerprint changed after the card was shown, the press records nothing and a fresh card appears. Until P0 proves step 6, keep the current fallbacks: Codex shows "Waiting for terminal confirmation", and Claude Code shows its own approve permission prompt on the card.
+If the fingerprint changed after the card was shown, the press records nothing and a fresh card appears. Until the human approval service meets step 6's criteria, keep the current fallbacks: Codex shows "Waiting for terminal confirmation", and Claude Code shows its own approve permission prompt on the card.
 
 ### Claude Code terms check
 
@@ -42,7 +42,7 @@ Claude Code runs only as the candidate's own installed and signed-in official cl
 
 Build the smallest slice that shows the whole loop on the practice site, before the rest of the plan:
 
-- P0 on both runtimes, plus the shared browser test below.
+- P0 on both runtimes, plus the shared browser test in [platform/p0](../../platform/p0/README.md).
 - A thin host with the event journal, the broker and the one-card approval.
 - Today, Decisions, Live desk and the Jobs receipt screens from the prototype.
 - One supervised application on [mock ATS](../../tools/bench/mock_ats.py), extended with a one-time-code step for the handoff.
@@ -137,7 +137,7 @@ Reference: [Codex App Server protocol](https://learn.chatgpt.com/docs/app-server
 
 1. Detect the installed official `claude` client and version. Offer a link to the official installer when missing. Pin the validated version.
 2. Sign-in stays native. The candidate signs in to the official client themselves. Desk shows whether it is signed in and which account type, with masked identity, and never reads, copies or injects credentials. If an API key is detected in the environment, require an explicit choice before starting, so no API billing is inherited by accident.
-3. Start each run in the approved workspace with stream-json input and output, the broker's MCP tool as `--permission-prompt-tool`, and a strict MCP configuration containing only the broker's scoped tools. Only the broker owns Playwright through a private pipe. No runtime, renderer or agent receives a direct Playwright tool, CDP endpoint or browser credential. Verify that the repository skills load and invoke the intended workflow on the sample candidate. Refuse unknown permission requests.
+3. Start each run in the approved workspace with stream-json input and output, `--permission-prompts host` with `--permission-prompt-tool stdio` so permission requests reach the broker as control requests, and a strict MCP configuration containing only the broker's scoped tools. Only the broker owns Playwright through a private pipe. No runtime, renderer or agent receives a direct Playwright tool, CDP endpoint or browser credential. Verify that the repository skills load and invoke the intended workflow on the sample candidate. Refuse unknown permission requests.
 4. Map messages, tool use, permission requests, errors and results into the run journal. Save the session ID for resume. Interrupt on pause, then reconcile broker state before allowing another turn.
 5. Detect usage limits from errors and results. Freeze new calls, checkpoint, notify and offer user-initiated resume after reset. No account rotation or paid fallback.
 
