@@ -1,6 +1,6 @@
 // Visible text must not carry double-encoded UTF-8 (for example "Â·" for "·" or "â€¦" for "…").
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const MOJIBAKE=/Ã.|Â[\u00a0-\u00bf]|â€|ï»¿/;
+const MOJIBAKE=/Ã.|Â[\u00a0-\u00bf]|â[^\x00-\x7f]|ï»¿/;
 test('desktop and P0 sources are clean UTF-8 without mojibake',()=>{
  const roots=[path.resolve(__dirname,'../src'),path.resolve(__dirname,'../../p0')];
  const bad=[];

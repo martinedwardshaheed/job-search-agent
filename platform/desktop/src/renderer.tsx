@@ -70,7 +70,7 @@ function ConnectionCard({ provider, name, connection, disabled, onAction }: {
       {connection?.status === 'limited' && (
         <p>Limit reset: {formatReset(connection.quota?.resetsAt)}. The Desk will not retry automatically.</p>
       )}
-      {connection?.lastCheck === 'passed' && <p className="success" role="status">âœ“ Last subscription check passed.</p>}
+      {connection?.lastCheck === 'passed' && <p className="success" role="status">✓ Last subscription check passed.</p>}
       {lastError && <p className="failure">Last error code: {/^[A-Za-z][A-Za-z0-9_]{0,48}$/.test(lastError) ? lastError : 'RUNTIME_ERROR'}</p>}
 
       <dl>
