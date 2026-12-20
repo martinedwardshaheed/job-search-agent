@@ -16,6 +16,8 @@ export interface DeskAPI {
  gmail():Promise<GmailSnapshot>;
  gmailAction(action:GmailAction):Promise<GmailSnapshot>;
  calendar():Promise<CalendarSnapshot>;
+ drive():Promise<DriveSnapshot>;
+ driveAction(action:DriveAction,arg?:string):Promise<DriveSnapshot>;
  calendarAction(action:CalendarAction):Promise<CalendarSnapshot>;
 }
 
@@ -69,6 +71,7 @@ export interface StoreSnapshot {
  status:'ok'|'fresh'|'restored'|'damaged_fresh'|'newer';
  schema:number|null; supported:number; backups:StoreBackup[];
  restored:string|null; setAside:string|null; saved:string|null;
+ empty:boolean;             // no runs recorded: a restore loses nothing
 }
 
 /** P7 read-only Calendar: job-related events only, no descriptions, attendees or links. */
@@ -78,4 +81,12 @@ export interface CalendarSnapshot {
  status:'not_configured'|'disconnected'|'connecting'|'saved'|'connected'|'reconnect';
  scopes:string[]; busy:boolean; lastError:string|null;
  events:CalendarEvent[]|null; otherEvents:number; readAt:string|null;
+}
+
+/** P8 Drive: copies of The Desk's own backups only (drive.file scope). */
+export type DriveAction='connect'|'cancel'|'list'|'upload'|'download'|'disconnect'|'revoke';
+export interface DriveFile {id:string; name:string; kind:'daily'|'manual'|'pre-update'; schema:number; size:number|null; created:string|null; md5:string|null;}
+export interface DriveSnapshot {
+ status:'not_configured'|'disconnected'|'connecting'|'saved'|'connected'|'reconnect';
+ scopes:string[]; busy:boolean; lastError:string|null; files:DriveFile[]|null; done:string|null;
 }

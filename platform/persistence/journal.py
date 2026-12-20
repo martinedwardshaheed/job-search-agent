@@ -233,8 +233,32 @@ def set_aside(path,label):
 def store_state(path,status,**extra):
     folder=Path(path).parent/'backups'
     intact,schema=inspect(path) if Path(path).exists() else (True,None)
-    state=dict(status=status,schema=schema,supported=SUPPORTED,backups=backups(folder),restored=None,setAside=None,saved=None)
+    state=dict(status=status,schema=schema,supported=SUPPORTED,backups=backups(folder),restored=None,setAside=None,saved=None,empty=empty(path))
     state.update(extra);return state
+
+def empty(path):
+    """No demo or practice runs recorded: restoring over these records loses nothing."""
+    try:
+        with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
+            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            return all(db.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]==0 for t in ('runs','practice_runs') if t in tables)
+    except sqlite3.DatabaseError:
+        return False
+
+def import_backup(path,name,tmp):
+    """A downloaded copy, written by the host as backups/<tmp>: kept only if it is an intact, readable backup."""
+    folder=Path(path).parent/'backups'
+    if not isinstance(name,str) or not BACKUP.match(name) or not isinstance(tmp,str) or not re.match(r'^download-[0-9a-f]{16}\.tmp$',tmp):
+        raise ValueError('BACKUP_UNKNOWN')
+    source=folder/tmp
+    try:
+        intact,schema=inspect(source)
+        if not intact or schema is None or schema!=int(BACKUP.match(name)[2]):raise ValueError('BACKUP_UNUSABLE')
+        if (folder/name).exists():raise ValueError('BACKUP_EXISTS')
+        source.replace(folder/name)
+    finally:
+        source.unlink(missing_ok=True)
+    return store_state(path,'ok',saved=name)
 
 def startup(path):
     """Before anything else opens the store. Returns what happened, for the person to see."""
@@ -277,6 +301,7 @@ def store(path,req):
         intact,schema=inspect(path)
         return store_state(path,'newer' if intact and schema and schema>SUPPORTED else 'ok')
     if op=='store.restore':return restore(path,req.get('name'))
+    if op=='store.import':return import_backup(path,req.get('name'),req.get('tmp'))
     if op=='store.backup':
         with closing(connect(path)) as db:name=take_backup(db,Path(path).parent/'backups','manual')
         return store_state(path,'ok',saved=name)

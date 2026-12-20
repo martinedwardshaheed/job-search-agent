@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import uuid
+from contextlib import closing
 import pytest
 spec=importlib.util.spec_from_file_location('desk_journal',Path(__file__).parents[1]/'platform/persistence/journal.py')
 j=importlib.util.module_from_spec(spec);spec.loader.exec_module(j)
@@ -194,3 +195,28 @@ def test_backup_rotation_keeps_the_newest(tmp_path):
     (tmp_path / 'backups' / 'desk-manual-v3-1.sqlite3.tmp').write_bytes(b'partial')
     j.startup(path)
     assert not list((tmp_path / 'backups').glob('*.tmp'))
+
+
+def test_empty_flag_and_import_of_a_downloaded_backup(tmp_path):
+    path = tmp_path / 'desk.sqlite3'
+    assert j.startup(path)['empty'] is True
+    with closing(j.connect(path)) as db:
+        practice(db, 'practice.open', runId='run-1', workspace='w')
+    assert j.store(path, {'op': 'store.list'})['empty'] is False
+    good = j.store(path, {'op': 'store.backup'})['saved']
+    folder = tmp_path / 'backups'
+    data = (folder / good).read_bytes()
+    (folder / good).unlink()
+    (folder / 'download-0123456789abcdef.tmp').write_bytes(data)
+    state = j.store(path, {'op': 'store.import', 'name': good, 'tmp': 'download-0123456789abcdef.tmp'})
+    assert good in [b['name'] for b in state['backups']] and not list(folder.glob('*.tmp'))
+    (folder / 'download-0123456789abcdef.tmp').write_bytes(b'not sqlite')
+    with pytest.raises(ValueError, match='BACKUP_UNUSABLE'):
+        j.store(path, {'op': 'store.import', 'name': 'desk-manual-v3-20991231T000000000000Z.sqlite3', 'tmp': 'download-0123456789abcdef.tmp'})
+    assert not list(folder.glob('*.tmp'))                     # a bad download is removed
+    (folder / 'download-0123456789abcdef.tmp').write_bytes(data)
+    with pytest.raises(ValueError, match='BACKUP_UNUSABLE'):    # the name must state the real format
+        j.store(path, {'op': 'store.import', 'name': 'desk-manual-v2-20991231T000000000000Z.sqlite3', 'tmp': 'download-0123456789abcdef.tmp'})
+    for name, tmp in (('../x.sqlite3', 'download-0123456789abcdef.tmp'), (good, '../desk.sqlite3')):
+        with pytest.raises(ValueError, match='BACKUP_UNKNOWN'):
+            j.store(path, {'op': 'store.import', 'name': name, 'tmp': tmp})

@@ -19,6 +19,12 @@ function fakeGoogle(opts={}){
  const mode={deny:false,scope:null,writeTools:true,schema:'standard',noAutoRedirect:false,...opts};
  const json=(res,code,data,headers={})=>{res.writeHead(code,{'Content-Type':'application/json',...headers});res.end(JSON.stringify(data))};
  const body=req=>new Promise(r=>{let b='';req.on('data',c=>b+=c);req.on('end',()=>r(b))});
+ const raw=req=>new Promise(r=>{const b=[];req.on('data',c=>b.push(c));req.on('end',()=>r(Buffer.concat(b)))});
+ state.drive=new Map();let driveSeq=0;
+ const driveId=()=>'drv'+String(++driveSeq).padStart(10,'0');
+ const md5=b=>crypto.createHash('md5').update(b).digest('hex');
+ // A tagged file that is not a Desk backup: The Desk must ignore it.
+ if(mode.driveDecoy)state.drive.set('decoy000000001',{id:'decoy000000001',name:'notes.txt',appProperties:{desk:'backup'},bytes:Buffer.from('x'),created:new Date().toISOString()});
  const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');
   if(url.pathname==='/auth'){
@@ -57,6 +63,37 @@ function fakeGoogle(opts={}){
    if(req.method!=='GET')return json(res,405,{error:'read only'});
    return json(res,200,{items:EVENTS(Date.parse(url.searchParams.get('timeMin'))||Date.now())});
   }
+  if(url.pathname.startsWith('/drive/')){
+   const token=(req.headers.authorization||'').replace(/^Bearer /,'');
+   const p=url.pathname.slice('/drive'.length);
+   calls.push({kind:'drive',method:req.method,path:p,params:Object.fromEntries(url.searchParams)});
+   if(!String(state.access.get(token)||'').includes('drive.file'))return json(res,401,{error:'unauthorized'});
+   if(req.method==='GET'&&p==='/drive/v3/files'){
+    const want=/value='(backup|folder)'/.exec(url.searchParams.get('q')||'')?.[1];
+    const files=[...state.drive.values()].filter(f=>f.appProperties?.desk===want).sort((a,b)=>b.created.localeCompare(a.created));
+    return json(res,200,{files:files.map(f=>({id:f.id,name:f.name,size:String(f.bytes.length),createdTime:f.created,md5Checksum:md5(f.bytes)}))});
+   }
+   if(req.method==='POST'&&p==='/drive/v3/files'){
+    const meta=JSON.parse(await body(req));const id=driveId();
+    state.drive.set(id,{id,name:meta.name,appProperties:meta.appProperties,mimeType:meta.mimeType,bytes:Buffer.alloc(0),created:new Date().toISOString()});
+    return json(res,200,{id});
+   }
+   if(req.method==='POST'&&p==='/upload/drive/v3/files'){
+    const b=await raw(req);const boundary=/boundary=([^;]+)/.exec(req.headers['content-type']||'')[1];
+    const parts=b.toString('latin1').split('--'+boundary);
+    const meta=JSON.parse(parts[1].split('\r\n\r\n')[1]);
+    const media=Buffer.from(parts[2].slice(parts[2].indexOf('\r\n\r\n')+4,-2),'latin1');
+    const id=driveId();state.drive.set(id,{id,name:meta.name,parents:meta.parents,appProperties:meta.appProperties,bytes:media,created:new Date(Date.now()+driveSeq).toISOString()});
+    return json(res,200,{id,name:meta.name,md5Checksum:mode.badUploadChecksum?'0'.repeat(32):md5(media)});
+   }
+   const m=/^\/drive\/v3\/files\/([^/]+)$/.exec(p);
+   if(req.method==='GET'&&m&&url.searchParams.get('alt')==='media'){
+    const f=state.drive.get(decodeURIComponent(m[1]));if(!f)return json(res,404,{error:'not found'});
+    const bytes=mode.tamperDownload?Buffer.concat([f.bytes,Buffer.from('x')]):f.bytes;
+    res.writeHead(200,{'Content-Type':'application/octet-stream'});return res.end(bytes);
+   }
+   return json(res,404,{error:'unknown drive call'});
+  }
   if(url.pathname==='/mcp'){
    const token=(req.headers.authorization||'').replace(/^Bearer /,'');
    const msg=JSON.parse(await body(req)||'{}');calls.push({kind:'mcp',method:msg.method,tool:msg.params?.name,args:msg.params?.arguments,authorized:state.access.has(token)});
@@ -87,7 +124,7 @@ function fakeGoogle(opts={}){
  });
  return new Promise(r=>server.listen(0,'127.0.0.1',()=>{
   const base='http://127.0.0.1:'+server.address().port;
-  r({base,calls,state,mode,endpoints:{auth:base+'/auth',token:base+'/token',revoke:base+'/revoke',mcp:base+'/mcp',calendar:base+'/calendar'},
+  r({base,calls,state,mode,endpoints:{auth:base+'/auth',token:base+'/token',revoke:base+'/revoke',mcp:base+'/mcp',calendar:base+'/calendar',drive:base+'/drive'},
    // Plays the person's browser: follow Google's redirect to the Desk's loopback listener.
    open:async url=>{if(mode.noAutoRedirect)return;const r=await fetch(url,{redirect:'manual'});const to=r.headers.get('location');if(to)await fetch(to).catch(()=>{})},
    close:()=>new Promise(c=>{server.closeAllConnections?.();server.close(c)})});

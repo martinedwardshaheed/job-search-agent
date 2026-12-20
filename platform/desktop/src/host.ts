@@ -5,8 +5,9 @@ import {mkdirSync} from 'node:fs';
 import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot,PracticeHistory,StoreAction,StoreSnapshot} from './contracts';
 import {PracticeController,PRACTICE_MODES,type PracticeMode} from './practice';
 import {GmailConnector,MemoryVault,endpointsFrom,type Vault} from './gmail';
-import type {GmailAction,GmailSnapshot,CalendarAction,CalendarSnapshot} from './contracts';
+import type {GmailAction,GmailSnapshot,CalendarAction,CalendarSnapshot,DriveAction,DriveSnapshot} from './contracts';
 import {CalendarConnector} from './calendar';
+import {DriveConnector} from './drive';
 import {apisFrom} from './google';
 /** Each Google capability has its own grant and vault file. */
 export type VaultFor=(provider:'calendar'|'drive')=>Vault;
@@ -19,6 +20,7 @@ export class Host {
  private practiceController:PracticeController|null=null;
  private gmailConnector:GmailConnector|null=null;
  private calendarConnector:CalendarConnector|null=null;
+ private driveConnector:DriveConnector|null=null;
  /** What the store's startup check found. In 'newer' mode only store operations run. */
  private storeHealth:StoreSnapshot;
  constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python',private gmailVault:Vault=new MemoryVault(),private openExternal:(url:string)=>Promise<void>=async()=>{throw Error('GMAIL_BROWSER_UNAVAILABLE')},private vaultFor:VaultFor=()=>new MemoryVault()){
@@ -97,7 +99,7 @@ export class Host {
   if(this.locked&&!['cancel','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
   return this.gmailHost().act(action);
  }
- cancelGmail():void{this.gmailConnector?.cancel();this.calendarConnector?.cancel()}
+ cancelGmail():void{this.gmailConnector?.cancel();this.calendarConnector?.cancel();this.driveConnector?.cancel()}
  /** Read-only Calendar (P7): same client ID, its own consent and vault file. */
  private calendarHost():CalendarConnector{
   if(!this.calendarConnector){
@@ -109,6 +111,24 @@ export class Host {
   return this.calendarConnector;
  }
  calendar():CalendarSnapshot{return this.calendarHost().snapshot()}
+ /** Drive copies of The Desk's own backups (P8). Downloads are validated by the store before they count. */
+ private driveHost():DriveConnector{
+  if(!this.driveConnector){
+   const apis=apisFrom(process.env.DESK_GOOGLE_ENDPOINTS);
+   this.driveConnector=new DriveConnector({clientId:process.env.DESK_GOOGLE_CLIENT_ID||null,clientSecret:process.env.DESK_GOOGLE_CLIENT_SECRET||null,
+    endpoints:{auth:apis.auth,token:apis.token,revoke:apis.revoke,drive:apis.drive},vault:this.vaultFor('drive'),
+    open:(url)=>{if(!url.startsWith(apis.auth+'?'))throw Error('DRIVE_CONFIG_INVALID');return this.openExternal(url)},
+    backupsDir:path.join(path.dirname(this.databasePath),'backups'),
+    importBackup:(name,tmp)=>{this.call({op:'store.import',name,tmp})}});
+  }
+  return this.driveConnector;
+ }
+ drive():DriveSnapshot{return this.driveHost().snapshot()}
+ async driveAction(action:DriveAction,arg?:string):Promise<DriveSnapshot>{
+  if(this.locked&&!['cancel','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
+  if(action==='upload'&&this.storeHealth.status==='newer')throw Error('STORE_NEWER_VERSION');
+  return this.driveHost().act(action,arg);
+ }
  async calendarAction(action:CalendarAction):Promise<CalendarSnapshot>{
   if(this.locked&&!['cancel','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
   return this.calendarHost().act(action);
@@ -133,9 +153,11 @@ export class Host {
    this.storeHealth={...this.storeHealth,saved:(this.call({op:'store.backup'}) as StoreSnapshot).saved};
    return this.store();
   }
-  // Restore only replaces data this build cannot open; the replaced file is kept beside it.
-  if(this.storeHealth.status!=='newer')throw Error('RESTORE_NOT_NEEDED');
+  // Restore replaces only records this build cannot open, or records with no runs at all
+  // (a new computer restoring a Drive copy). The replaced file is kept beside it.
+  if(this.storeHealth.status!=='newer'&&!(this.call({op:'store.list'}) as StoreSnapshot).empty)throw Error('RESTORE_NOT_NEEDED');
   this.storeHealth=this.call({op:'store.restore',name});
+  this.practiceController=null;            // recreated on next use, recovering from the restored records
   this.reopen();
   return this.store();
  }
