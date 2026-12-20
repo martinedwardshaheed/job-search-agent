@@ -18,6 +18,10 @@ no assessment is ever taken for you, no CAPTCHA is solved for you, and nothing i
 
 ---
 
+## The Desk developer preview
+
+See the [subscription-first implementation plan](docs/desk/README.md) and [interactive Midnight & Honey prototype](docs/desk/index.html). Open the HTML locally to explore the simulated workflow. No credentials or live accounts are needed.
+
 ## Contents
 
 1. [What it does](#what-it-does)

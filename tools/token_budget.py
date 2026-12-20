@@ -32,6 +32,8 @@ except ModuleNotFoundError:  # Python 3.10
 
 import yaml
 
+from sync_codex import third_party_skills
+
 REPO = Path(__file__).resolve().parent.parent
 SAMPLE = REPO / "examples" / "sample-candidate"
 CHARS_PER_TOKEN = 4
@@ -126,30 +128,33 @@ def session_reads():
     return PATH_RE.findall(m.group(1)) if m else []
 
 
-def instructions(runtime):
+def instructions(runtime, include_third_party=False):
     """[(name, text, source file)] of every agent and skill for a runtime."""
+    excluded = set() if include_third_party else third_party_skills()
+    skills = [f for f in sorted((REPO / ".claude" / "skills").glob("*/SKILL.md"))
+              if f.parent.name not in excluded]
     if runtime == "claude":
         items = [("agent:" + f.stem, f) for f in sorted((REPO / ".claude" / "agents").glob("*.md"))]
-        items += [("skill:" + f.parent.name, f) for f in sorted((REPO / ".claude" / "skills").glob("*/SKILL.md"))]
+        items += [("skill:" + f.parent.name, f) for f in skills]
         return [(n, f.read_text(encoding="utf-8"), f) for n, f in items]
     out = []
     for f in sorted((REPO / ".codex" / "agents").glob("*.toml")):
         d = tomllib.loads(f.read_text(encoding="utf-8"))
         out.append(("agent:" + f.stem, d["developer_instructions"], f))
-    ours = {p.parent.name for p in (REPO / ".claude" / "skills").glob("*/SKILL.md")}
+    ours = {p.parent.name for p in skills}
     for f in sorted((REPO / ".agents" / "skills").glob("*/SKILL.md")):
-        if f.parent.name in ours:   # third-party skills installed here aren't this repo's
+        if include_third_party or f.parent.name in ours:
             out.append(("skill:" + f.parent.name, f.read_text(encoding="utf-8"), f))
     return out
 
 
-def measure(runtime="claude"):
+def measure(runtime="claude", include_third_party=False):
     """[(name, total, budget, parts)] plus the Inventory (stand-ins, omissions)."""
     inv = Inventory()
     always = {f: tokens((REPO / f).read_text(encoding="utf-8")) for f in ALWAYS[runtime]}
     every_session = session_reads()
     rows = []
-    for name, text, src in instructions(runtime):
+    for name, text, src in instructions(runtime, include_third_party):
         parts = {f"shared rules: {f}": n for f, n in always.items()}
         parts[f"own instructions ({src.relative_to(REPO).as_posix()})"] = tokens(text)
         seen = set()
@@ -169,8 +174,10 @@ def main():
     ap.add_argument("--runtime", choices=["claude", "codex"], default="claude")
     ap.add_argument("--check", action="store_true", help="exit 1 if anything is over budget")
     ap.add_argument("--detail", action="store_true", help="show what each total is made of")
+    ap.add_argument("--include-third-party", action="store_true",
+                    help="also measure installed external skills (default checks repository skills)")
     a = ap.parse_args()
-    rows, inv = measure(a.runtime)
+    rows, inv = measure(a.runtime, a.include_third_party)
     over = []
     print(f"ESTIMATED fixed load per agent/skill, runtime {a.runtime} (characters / {CHARS_PER_TOKEN}; "
           "not measured model usage)")

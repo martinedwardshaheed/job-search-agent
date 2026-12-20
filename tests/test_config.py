@@ -239,3 +239,17 @@ def test_codex_rule_makes_codex_ask_before_claims_approve():
     assert '"./tools/claims.py"' in text and 'tools\\\\claims.py' in text
     allow = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"]
     assert not any("claims.py approve" in r or "claims.py:*" in r or "claims.py *" in r for r in allow)
+
+@pytest.mark.parametrize("runtime", ["claude", "codex"])
+def test_budget_distinguishes_installed_skills(tmp_path, monkeypatch, runtime):
+    import token_budget
+
+    monkeypatch.setattr(token_budget, "REPO", tmp_path)
+    monkeypatch.setattr(token_budget, "third_party_skills", lambda: {"external"})
+    for folder in (".agents", ".claude"):
+        for name in ("external", "owned"):
+            path = tmp_path / folder / "skills" / name / "SKILL.md"
+            path.parent.mkdir(parents=True)
+            path.write_text("test", encoding="utf-8")
+    assert [row[0] for row in token_budget.instructions(runtime)] == ["skill:owned"]
+    assert {row[0] for row in token_budget.instructions(runtime, True)} == {"skill:owned", "skill:external"}
