@@ -1,0 +1,44 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {_electron}=require('../../p0/node_modules/playwright');
+const executablePath=require('electron');
+test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {timeout:90000}, async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'desk-shell-'));
+ const env={...process.env,DESK_DATA_DIR:dir};delete env.ELECTRON_RUN_AS_NODE;
+ let app;
+ async function launch(){app=await _electron.launch({executablePath,args:[path.resolve(__dirname,'..')],env});const page=await app.firstWindow();await page.waitForFunction(()=>window.desk);return page}
+ try{
+  let page=await launch();
+  assert.equal(await page.evaluate(()=>typeof window.require),'undefined');
+  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['command','replay','snapshot']);
+  await assert.rejects(page.evaluate(()=>window.desk.command('fs.write',null,0)),/INVALID_REQUEST/);
+  let s=await page.evaluate(()=>window.desk.snapshot());assert.equal(s.run,null);
+  s=await page.evaluate(()=>window.desk.command('run.start',null,0));
+  const id=s.run.id;
+  await assert.rejects(page.evaluate(()=>window.desk.command('run.start',null,0)),/RUN_ACTIVE/);
+  await assert.rejects(page.evaluate(()=>window.desk.command('run.advance','bogus',0)),/STALE_REVISION/);
+  s=await page.evaluate(async()=>{const s=await window.desk.snapshot();return window.desk.command('run.advance',s.run.id,s.run.revision)});
+  assert.equal(s.run.phase,'shortlist');
+  await page.reload();await page.waitForFunction(()=>window.desk);
+  assert.equal((await page.evaluate(()=>window.desk.snapshot())).run.id,id);
+  const prefs=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());
+  assert.equal(prefs.sandbox,true);assert.equal(prefs.contextIsolation,true);assert.equal(prefs.nodeIntegration,false);
+  await page.getByRole('button',{name:/Pause/i}).click();
+  await page.waitForFunction(async()=> (await window.desk.snapshot()).run.status==='paused');
+  const events=await page.evaluate(async()=>{const s=await window.desk.snapshot();return window.desk.replay(s.run.id,0)});
+  assert.deepEqual(events.map(e=>e.seq),[1,2,3]);
+  await app.close();app=null;
+  page=await launch();s=await page.evaluate(()=>window.desk.snapshot());assert.equal(s.run.status,'paused');
+  s=await page.evaluate(async()=>{const s=await window.desk.snapshot();return window.desk.command('run.resume',s.run.id,s.run.revision)});
+  await app.close();app=null;
+  page=await launch();s=await page.evaluate(()=>window.desk.snapshot());
+  assert.equal(s.run.status,'paused');assert.equal(s.events.at(-1).type,'run.recovered');
+  await page.evaluate(async()=>{const s=await window.desk.snapshot();return window.desk.command('run.resume',s.run.id,s.run.revision)});
+  await app.evaluate(({powerMonitor})=>powerMonitor.emit('lock-screen'));
+  assert.equal((await page.evaluate(()=>window.desk.snapshot())).locked,true);
+  await assert.rejects(page.evaluate(async()=>{const s=await window.desk.snapshot();return window.desk.command('run.advance',s.run.id,s.run.revision)}),/SESSION_LOCKED/);
+  await app.evaluate(({powerMonitor})=>powerMonitor.emit('unlock-screen'));
+  await page.waitForFunction(()=>window.desk);
+  assert.equal((await page.evaluate(()=>window.desk.snapshot())).run.status,'paused');
+  if(process.env.DESK_SCREENSHOT)await page.screenshot({path:process.env.DESK_SCREENSHOT});
+ }finally{if(app)await app.close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200})}
+});
