@@ -197,6 +197,9 @@ export class PracticeController {
       await this.proposeNext();
     } catch (error) {
       const code = codeOf(error);
+      // Diagnostics for the host log only: an uncoded error's first line (browser/portal
+      // failures name local URLs, never candidate data). The renderer sees just the code.
+      if (code === 'PRACTICE_ERROR') console.error(`Desk practice start failed: ${String((error as Error)?.message ?? error).split('\n')[0].slice(0, 300)}`);
       if (!this.closing) {               // a concurrent close() does its own cleanup
         await this.shutdown(false);
         this.set('error', code);
@@ -515,6 +518,12 @@ export class PracticeController {
       ats.on('exit', () => { clearTimeout(timer); reject(new Error('PRACTICE_PORTAL_UNAVAILABLE')); });
     });
     s.origin = `http://127.0.0.1:${port}`;
+    // The portal printed READY once bound; still confirm it answers before the browser goes there.
+    for (let i = 0; ; i++) {
+      try { if ((await fetch(`${s.origin}/jobs/pmo-analyst`, { signal: AbortSignal.timeout(2000) })).ok) break; } catch { /* not yet */ }
+      if (i >= 50) fail('PRACTICE_PORTAL_UNAVAILABLE');
+      await new Promise((r) => setTimeout(r, 100));
+    }
     let chromium: { launch(options: object): Promise<Browser> };
     try {
       chromium = createRequire(path.join(this.options.repo, 'platform', 'p0', 'package.json'))('playwright').chromium;
