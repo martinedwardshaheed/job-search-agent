@@ -16,6 +16,8 @@ test('pause acknowledges after active input, cancels queued old input',async()=>
  const g=new Gate(),a=g.propose({}),b=g.propose({});g.decision(a.id,0,true);g.decision(b.id,0,true);
  let release;const lock=new Promise(r=>release=r),order=[];
  const active=g.run(a.id,0,'agent',async()=>{order.push('start');await lock;order.push('done')});
- const pause=g.take('human'),queued=g.run(b.id,0,'agent',()=>assert.fail('queued agent write'));
- release();await active;await pause;await assert.rejects(queued);assert.deepEqual(order,['start','done']);assert.equal(g.owner,'human');
+ await new Promise(r=>setImmediate(r));
+ const queued=g.run(b.id,0,'agent',()=>assert.fail('queued agent write'));
+ const queuedCheck=assert.rejects(queued);const pause=g.take('human');
+ release();await active;await pause;await queuedCheck;assert.deepEqual(order,['start','done']);assert.equal(g.owner,'human');
 });
