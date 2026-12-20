@@ -1,0 +1,142 @@
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, type IpcMainInvokeEvent } from 'electron';
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { CommandType } from './contracts';
+import { Host } from './host';
+
+const COMMANDS: ReadonlySet<string> = new Set<CommandType>(['run.start', 'run.pause', 'run.resume', 'run.cancel', 'run.advance']);
+const indexPath = join(__dirname, 'index.html');
+const indexUrl = pathToFileURL(indexPath).href;
+
+let window: BrowserWindow | null = null;
+let host: Host | null = null;
+
+// Set before the single-instance lock so a temporary smoke-test profile
+// neither collides with nor writes into the real one.
+if (process.env.DESK_DATA_DIR) {
+  const dataDir = resolve(process.env.DESK_DATA_DIR);
+  mkdirSync(dataDir, { recursive: true });
+  app.setPath('userData', dataDir);
+}
+
+function isRunId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128;
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Only short identifier-like codes cross to the renderer, never messages or paths. */
+function safeCode(error: unknown): string {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  for (const candidate of [code, message]) {
+    if (typeof candidate === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,48}$/.test(candidate)) return candidate;
+  }
+  return 'HOST_ERROR';
+}
+
+function handle(channel: string, action: (host: Host, args: unknown[]) => unknown): void {
+  ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+    const contents = window?.webContents;
+    const frame = event.senderFrame;
+    if (!contents || event.sender !== contents || !frame || frame !== contents.mainFrame || frame.url !== indexUrl) {
+      throw new Error('DESK:FORBIDDEN');
+    }
+    if (!host) throw new Error('DESK:HOST_UNAVAILABLE');
+    try {
+      return action(host, args);
+    } catch (error) {
+      throw new Error(`DESK:${safeCode(error)}`);
+    }
+  });
+}
+
+function invalid(): never {
+  throw Object.assign(new Error('INVALID_REQUEST'), { code: 'INVALID_REQUEST' });
+}
+
+function registerIpc(): void {
+  handle('desk:snapshot', (desk, args) => (args.length === 0 ? desk.snapshot() : invalid()));
+  handle('desk:command', (desk, args) => {
+    const [type, runId, revision] = args;
+    if (args.length !== 3 || typeof type !== 'string' || !COMMANDS.has(type)) invalid();
+    if (!(runId === null || isRunId(runId)) || !isCount(revision)) invalid();
+    return desk.command(type as CommandType, runId, revision);
+  });
+  handle('desk:replay', (desk, args) => {
+    const [runId, after] = args;
+    if (args.length !== 2 || !isRunId(runId) || !isCount(after)) invalid();
+    return desk.replay(runId, after);
+  });
+}
+
+function createWindow(): void {
+  window = new BrowserWindow({
+    width: 1120,
+    height: 800,
+    minWidth: 360,
+    minHeight: 520,
+    title: 'The Desk',
+    backgroundColor: '#0d1326',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: false,
+    },
+  });
+  const contents = window.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event) => event.preventDefault());
+  contents.on('will-frame-navigate', (event) => event.preventDefault());
+  contents.on('will-redirect', (event) => event.preventDefault());
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+  window.on('closed', () => { window = null; });
+  void window.loadFile(indexPath);
+}
+
+function setLocked(locked: boolean): void {
+  try {
+    host?.setLocked(locked);
+  } catch (error) {
+    console.error(`Desk lock update failed: ${safeCode(error)}`);
+    // A shell that cannot record a screen lock must not stay usable.
+    if (locked) app.quit();
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!window) return;
+    if (window.isMinimized()) window.restore();
+    window.focus();
+  });
+  app.on('window-all-closed', () => app.quit());
+
+  app.whenReady().then(() => {
+    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    session.defaultSession.setPermissionCheckHandler(() => false);
+    session.defaultSession.setDevicePermissionHandler(() => false);
+
+    host = new Host(join(app.getPath('userData'), 'desk.sqlite3'));
+    if (powerMonitor.getSystemIdleState(60) === 'locked') setLocked(true);
+    powerMonitor.on('lock-screen', () => setLocked(true));
+    powerMonitor.on('unlock-screen', () => {
+      // Unlocking never resumes a run. Reload so the view shows the current state.
+      setLocked(false);
+      window?.webContents.reload();
+    });
+
+    registerIpc();
+    createWindow();
+  }).catch((error: unknown) => {
+    dialog.showErrorBox('The Desk could not start', `Error code: ${safeCode(error)}`);
+    app.exit(1);
+  });
+}

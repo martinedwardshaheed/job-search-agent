@@ -1,0 +1,26 @@
+{
+  "name": "the-desk-shell",
+  "productName": "The Desk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "P1 local shell for The Desk (fake runtime only)",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.cjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test test/*.test.cjs"
+  },
+  "dependencies": {
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "electron": "45.8.2",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

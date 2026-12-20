@@ -53,3 +53,28 @@ jobs:
       - run: npm ci --prefix platform/p0 --ignore-scripts
       - run: npx --prefix platform/p0 playwright install --with-deps chromium
       - run: npm --prefix platform/p0 test
+
+  desk-p1:
+    name: Desk P1 / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --prefix platform/p0 --ignore-scripts
+      - run: npm ci --prefix platform/desktop --ignore-scripts
+      - run: node platform/desktop/node_modules/electron/install.js
+      - run: npm --prefix platform/desktop run typecheck
+      - run: npx --prefix platform/p0 playwright install --with-deps chromium
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npm --prefix platform/desktop test
+      - if: runner.os == 'Windows'
+        run: npm --prefix platform/desktop test
