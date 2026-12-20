@@ -1,51 +1,60 @@
-# P0 validation record
+# P0 approval and browser validation
 
-Tested on Windows with Codex 0.178.0-alpha.5, using the official local App Server over stdio. These scripts are feasibility probes. They are independent of the candidate workspace and use temporary fixtures.
+The fixture now provides a working Midnight & Honey review interface and a single browser broker. Only the broker holds the Playwright connection, over a private pipe. The UI receives screenshots and supports reviewed field corrections. The driver receives a separate capability that cannot decide approvals or claim human control.
 
-## Observed results
+## Run locally
 
-| Capability | Result | Evidence and limit |
-|---|---|---|
-| Existing subscription detection | Passed | account/read reported chatgpt and plus. No account identifier or credential retained. Fresh browser login, cancellation and expired login are still untested. |
-| Quota access | Passed | account/rateLimits/read returned usage windows. Does not guarantee every plan exposes them. No live quota exhaustion induced. |
-| Subscription model turn | Passed | Two short gpt-6.1-sol fixture turns completed using the existing session. No API credentials supplied. Uses subscription allowance. |
-| Runtime write approval | Passed for denial | item/commandExecution/requestApproval received. Client responded decline. No marker file appeared. Positive human approval UI still needs implementation. |
-| Existing candidate approval policy | Passed | 23 consent tests passed. These use fixtures and preserve the requirement for candidate terminal confirmation outside Codex. |
-| Shared browser target | Passed | Two independent CDP connections saw the same input. Human correction appeared to the agent client. Viewer frame captured in memory. |
-| Handoff enforcement | Partial | Cooperative broker denied one agent write while human owned the tab, then allowed resume. Both CDP clients can still bypass that broker. Production control is unproved. |
-| Agent skills and full mock application | Pending | This test used a minimal isolated task. It does not prove the repository workflow loads, fit clearance, recovery or exactly one submission. |
-| Runtime isolation | Pending | User runtime configuration may load other tools. No connector was invoked. Need effective-tool inventory and denied-tool bypass tests before application automation. |
-| CI for design handoff | Passed | All four Windows/Linux and Python 3.10/3.13 jobs completed successfully for f0ef1d2. |
+~~~powershell
+npm ci --prefix platform/p0 --ignore-scripts
+npx --prefix platform/p0 playwright install chromium
+npm --prefix platform/p0 test
+npm --prefix platform/p0 start
+~~~
 
-CI under review is commit f0ef1d2, run https://github.com/martinedwardshaheed/job-search-agent/actions/runs/50658821202.
+The final command prints a private loopback review link with a fragment capability. Open it to review the fixture action. Keep this link private. Ctrl+C ends the practice session. The app uses a disposable browser and a fictional local ATS. No real portal is allowed. The page keeps the human capability in session storage to survive refresh. It never sends the fragment as a URL path.
 
-## Reproduce
+## Automated evidence
 
-Run from the repository root in PowerShell. Requires the official installed Codex client and a signed-in ChatGPT subscription. The first probe performs no model turn. The second consumes subscription capacity and always denies approval requests. Neither logs out or changes the native account.
+The browser integration test drives the real review interface in a separate browser. It checks the following.
+
+- Native command approval payloads can be accepted and declined through the UI. Unsupported native requests are denied.
+- The driver capability cannot approve requests or transfer control. Requests from unexpected Host or Origin values are rejected.
+- A declined action cannot execute. A consumed approval cannot replay. A control transfer cancels pending and approved actions at the old revision.
+- Transfer waits for current input to finish before acknowledging human control. Queued input from the former owner is rejected.
+- Human correction is proposed, displayed and approved through the review interface, then visible in the actual application.
+- The entire mock ATS form is filled, the first failed CV upload is detected, the file is uploaded again, screening answers are reviewed, and exactly one final submission returns MOCK-0001. The ATS log verifies two uploads and one submission.
+- Disconnect prevents further execution. Missing human activity expires execution permission after ten seconds. Review requests time out after sixty seconds.
+- Browser requests are restricted to the fixture origin. Action types and selectors are allowlisted. Arbitrary shell, script, file and navigation endpoints are absent.
+
+Run the existing candidate-policy suite separately.
+
+~~~powershell
+python -m pytest -q tests/test_consent.py
+~~~
+
+That suite preserves terminal-only candidate approval under Codex and tests policy consumption, tracker reservations and unresolved-submission recovery. The broker UI authorizes P0 fixture actions only. It cannot write the candidate approval ledger or replace the existing candidate policy. Connecting that ledger to a positive human action remains a later separately reviewed production change.
+
+## Codex subscription evidence
+
+Existing ChatGPT Plus sign-in, quota access, streamed model completion and native approval denial were validated using Codex 0.178.0-alpha.5. These scripts never collect passwords or copy the credential file.
 
 ~~~powershell
 python platform/p0/codex_probe.py
 python platform/p0/codex_turn.py
-python -m pytest -q tests/test_consent.py
+# Optional metered integration of native approval with the actual review UI
+$env:DESK_LIVE_CODEX = "1"
+npm --prefix platform/p0 test
+Remove-Item Env:DESK_LIVE_CODEX
 ~~~
 
-The browser probe was validated with playwright-core 1.61.0 and locally installed Chromium revision 1248. It opens a separate headless profile and loopback fixture. It never attaches to a personal browser. It prints results and deletes its own temporary profile.
+Live mode consumes subscription allowance. It sends one tiny fixture task, routes the actual App Server command approval through the broker and clicks Decline using the test operator browser. It expects no marker write and no retries. CI uses protocol fixtures and never signs into a provider. Fresh login, cancellation and actual quota exhaustion still need a dedicated account test.
 
-~~~powershell
-npm install --prefix "$env:TEMP/desk-p0-browser" playwright-core@1.61.0 --ignore-scripts --no-audit --no-fund
-node platform/p0/browser_probe.cjs
-~~~
+## Scope of the P0 result
 
-The browser installation path in the probe is specific to this Windows machine. Parameterize browser selection and declare dependencies before converting it to portable CI. The frame remains in memory and contains only a fixture form.
+The broker establishes exclusive control among its clients. It does not sandbox arbitrary local programs running as the same OS user. No autonomous Codex agent is given a direct browser connection or a shell bridge by this broker. General runtime isolation and the complete candidate skill orchestration require further work before real application automation. Keep real submissions human-operated until the production boundary is demonstrated.
 
-## Next P0 gate
+The browser form test and candidate-policy tests provide complementary evidence. They are not a single end-to-end production candidate run. The mock CV is a fixture, with fictional claims. Runtime command approval cannot authorize candidate submissions.
 
-1. Add a trusted review panel for native approval requests. Show exact command and scope. Deny by default on disconnect, cancellation or stale decision. Keep candidate policy confirmation separate.
-2. Inventory the effective tools of the selected runtime. Disable unbrokered browser, shell, filesystem and connector capabilities. Demonstrate that an adversarial request cannot bypass the action broker. If this cannot be enforced, keep live submission human-operated.
-3. Give only one broker access to the actual CDP endpoint. Stream masked frames to a viewer with no CDP credential. Serialize input, acknowledge pause after in-flight action completion and recheck payload on handback.
-4. Load the repository's actual sample-candidate workflow. Complete the mock ATS upload-error recovery, final review and authoritative receipt. Verify exactly one submission in the fixture log and tracker.
-5. Exercise fresh and cancelled sign-in, account changes, quota pause, interrupted transport and resume. Use a disposable account session for sign-out tests to avoid disrupting the user's active client.
+Dependencies are locked to Playwright 1.61.0 and its installed Chromium revision 1228. Node 22 and Python 3.13 are the CI environment. Browser tests run on Windows and Linux. Read-only preflight and live tests require an installed official Codex client.
 
-P0 remains open until these gates pass. Do not treat an approval-denial smoke test or two cooperative browser clients as proof of production isolation.
-
-Protocol reference https://developers.openai.com/codex/app-server/.
+The existing design handoff CI passed all four jobs for f0ef1d2. This branch adds separate Windows and Linux browser jobs. Merge requires all current checks to pass.
