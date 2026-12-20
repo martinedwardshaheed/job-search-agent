@@ -3,13 +3,13 @@
   "productName": "The Desk",
   "version": "0.1.0",
   "private": true,
-  "description": "P1 local shell for The Desk (fake runtime only)",
+  "description": "Local shell for The Desk: fake demo run, runtime diagnostics and the P3 practice application",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "node build.cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "npm run build && electron .",
-    "test": "npm run build && node --test test/*.test.cjs"
+    "test": "npm run build && node --test --test-concurrency=1 test/*.test.cjs"
   },
   "dependencies": {
     "react": "19.2.0",

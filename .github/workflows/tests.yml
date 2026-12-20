@@ -69,6 +69,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # The P3 practice builds a real CV PDF and runs the policy and tracker tools.
+      - run: python -m pip install -r tools/requirements.txt
       - run: npm ci --prefix platform/p0 --ignore-scripts
       - run: npm ci --prefix platform/desktop --ignore-scripts
       - run: node platform/desktop/node_modules/electron/install.js

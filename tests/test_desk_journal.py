@@ -50,3 +50,50 @@ def test_completion_backup_and_atomic_rollback(tmp_path):
     assert j.snapshot(backup)==before
     assert cmd(db)['run']['id']!=state['run']['id']
     backup.close();db.close()
+
+
+# ---- P3 practice sessions: separate from the P1 fake run, redacted, recoverable
+def practice(db, op, **body):
+    return j.practice(db, dict(op=op, **body))
+
+
+def test_practice_runs_are_separate_redacted_and_single(tmp_path):
+    db = j.connect(tmp_path / 'd.sqlite3')
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 3
+    practice(db, 'practice.open', runId='run-1', workspace=str(tmp_path / 'w'))
+    with pytest.raises(ValueError, match='PRACTICE_ACTIVE'):
+        practice(db, 'practice.open', runId='run-2', workspace=str(tmp_path / 'x'))
+    for bad in ({'answer': 'Alex Sample\nRivera'}, {'k': 'x' * 200}, {str(i): 'v' for i in range(9)}, 'text'):
+        with pytest.raises(ValueError):
+            practice(db, 'practice.update', runId='run-1', phase='executing', body=bad)
+    assert len(practice(db, 'practice.history', runId='run-1')['events']) == 1     # nothing half-written
+    h = practice(db, 'practice.update', runId='run-1', phase='awaiting-approval', type='practice.proposed',
+                 body={'step': 'details', 'fp': 'abcdef012345'})
+    assert h['events'][-1]['redactedBody'] == {'step': 'details', 'fp': 'abcdef012345',
+                                                'phase': 'awaiting-approval', 'status': 'active'}
+    assert j.snapshot(db)['run'] is None                     # the P1 demo run is untouched
+
+
+def test_practice_recovery_reconciles_only_a_possible_submission(tmp_path):
+    db = j.connect(tmp_path / 'd.sqlite3')
+    practice(db, 'practice.open', runId='run-1', workspace='w1')
+    practice(db, 'practice.update', runId='run-1', phase='submitting')
+    found = practice(db, 'practice.recover')
+    assert found['reconcile'] == [{'id': 'run-1', 'workspace': 'w1'}] and found['cleanup'] == []
+    with pytest.raises(ValueError, match='PRACTICE_ACTIVE'):        # no fresh attempt while unresolved
+        practice(db, 'practice.open', runId='run-2', workspace='w2')
+    with pytest.raises(ValueError, match='PRACTICE_UNSETTLED'):
+        practice(db, 'practice.forget', runId='run-1')
+    practice(db, 'practice.receipt', runId='run-1', reference=None, outcome='submitted', evidence='reconciled submitted')
+    with pytest.raises(ValueError, match='PRACTICE_RECEIPT_EXISTS'):
+        practice(db, 'practice.receipt', runId='run-1', reference='MOCK-0001', outcome='submitted', evidence='again')
+    practice(db, 'practice.update', runId='run-1', status='resolved', phase='reconciled')
+    practice(db, 'practice.open', runId='run-2', workspace='w2')
+    practice(db, 'practice.update', runId='run-2', phase='awaiting-approval')
+    found = practice(db, 'practice.recover')
+    assert found['reconcile'] == [] and {r['id'] for r in found['cleanup']} == {'run-1', 'run-2'}
+    assert practice(db, 'practice.history', runId='run-2')['run']['status'] == 'abandoned'
+    practice(db, 'practice.forget', runId='run-1')
+    assert [r['id'] for r in practice(db, 'practice.recover')['cleanup']] == ['run-2']
+    with pytest.raises(ValueError, match='INVALID_PRACTICE_REFERENCE'):
+        practice(db, 'practice.receipt', runId='run-2', reference='MOCK 1; drop', outcome='submitted', evidence='x')

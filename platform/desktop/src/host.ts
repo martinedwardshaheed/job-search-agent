@@ -3,14 +3,26 @@ import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {mkdirSync} from 'node:fs';
 import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot} from './contracts';
+import {PracticeController,PRACTICE_MODES,type PracticeMode} from './practice';
 export class Host {
  private locked=false;
  private runtimeChild:ChildProcess|null=null;
  private runtimeGeneration=0;
  private runtimeWorker=path.resolve(__dirname,'../../persistence/runtime_worker.py');
  private worker=path.resolve(__dirname,'../../persistence/journal.py');
+ private practiceController:PracticeController|null=null;
  constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python'){
   mkdirSync(path.dirname(databasePath),{recursive:true});this.call({op:'recover'});this.runtimeSync({op:'restore'});
+ }
+ /** The practice controller, created on first use. Its mode is a host startup option only. */
+ private practiceHost():PracticeController{
+  if(!this.practiceController){
+   const mode=(process.env.DESK_PRACTICE_MODE||'approve_each_phase') as PracticeMode;
+   if(!PRACTICE_MODES.includes(mode))throw Error('INVALID_MODE');
+   this.practiceController=new PracticeController({repo:path.resolve(__dirname,'../../..'),python:this.pythonExe,dataDir:path.dirname(this.databasePath),mode,store:(request)=>this.call(request)});
+   this.practiceController.recover();
+  }
+  return this.practiceController;
  }
  private call(request:unknown):any{
   const p=spawnSync(this.pythonExe,[this.worker,this.databasePath],{input:JSON.stringify(request),encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:1024*1024});
@@ -52,14 +64,13 @@ export class Host {
    child.stdin.end(JSON.stringify({op:action,provider,requestId:randomUUID()}));
   });
  }
- // P3 handoff scaffold. No approval or browser action is exposed until integration tests pass.
- async practiceState():Promise<PracticeSnapshot>{
-  return {revision:0,phase:'unavailable',owner:'agent',frame:null,pending:null,receipt:null,error:'P3_NOT_READY'};
+ async practiceState():Promise<PracticeSnapshot>{return this.practiceHost().snapshot()}
+ /** Named commands from the Desk window only. Approve carries the full fingerprint the person saw. */
+ async practice(action:PracticeAction,revision:number,fingerprint?:string):Promise<PracticeSnapshot>{
+  if(this.locked&&action!=='close')throw Error('SESSION_LOCKED');
+  return this.practiceHost().act(action,revision,fingerprint);
  }
- async practice(_action:PracticeAction,_revision:number,_fingerprint?:string):Promise<PracticeSnapshot>{
-  throw Error('P3_NOT_READY');
- }
- async closePractice():Promise<void>{}
+ async closePractice():Promise<void>{await this.practiceController?.close()}
  snapshot():Snapshot{return {...this.call({op:'snapshot'}),locked:this.locked}}
  command(type:CommandType,runId:string|null,expectedRevision:number):Snapshot{
   if(this.locked)throw Error('SESSION_LOCKED');

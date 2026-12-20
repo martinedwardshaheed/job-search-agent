@@ -179,6 +179,22 @@ function Connections({ locked }: { locked: boolean }) {
   );
 }
 
+/** Plain-language notes for the controller's codes. The code itself is always shown too. */
+const PRACTICE_NOTES: Record<string, string> = {
+  SITE_UPLOAD_NOT_COMPLETED: 'The practice portal says the CV upload did not complete. Review the new request to attach it again.',
+  SITE_VALIDATION_ERROR: 'The practice portal reported a problem with the form.',
+  HUMAN_CHECK_REQUIRED: 'The portal asks a person to confirm this application. Take control to complete it yourself; the agent never does.',
+  POLICY_BLOCK: 'The guardrail policy blocks this write. Nothing was sent, whatever was approved.',
+  APPROVAL_REQUIRED: 'The policy no longer finds a matching approval. Nothing was sent.',
+  STALE_PAYLOAD: 'The request changed after you saw it (for example the CV file). Nothing was recorded or sent.',
+  FINAL_MISMATCH: 'The portal no longer shows what you approved. Submit was not clicked and the reservation was released.',
+  SUBMIT_UNCONFIRMED: 'The submit outcome is unknown. It will not be retried. Check the portal record to settle it.',
+  PRACTICE_UNRESOLVED: 'An earlier practice submit has an unknown outcome. It will not be retried. Check the portal record to settle it before starting again.',
+  NOT_SUBMITTED: 'The portal record shows no submission. Nothing was recorded in the tracker.',
+  PRACTICE_PDF_UNAVAILABLE: 'The CV could not be built as a PDF. Install the Python requirements in tools/requirements.txt.',
+  PRACTICE_BROWSER_UNAVAILABLE: 'The practice browser is not installed. Install the P0 Playwright Chromium.',
+};
+
 function Practice({ locked }: { locked: boolean }) {
   const [state, setState] = useState<PracticeSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
@@ -240,12 +256,16 @@ function Practice({ locked }: { locked: boolean }) {
   const pending = state?.pending ?? null;
   const closed = state !== null && (/^(idle|closed)$/i.test(state.phase)
     || (state.frame === null && pending === null && state.receipt === null && state.error === null && state.owner === 'agent'));
-  const ready = state !== null && state.phase !== 'unavailable' && !locked && !busy;
+  const ready = state !== null && !locked && !busy;
   const open = ready && !closed;
   const human = state?.owner === 'human';
   const complete = state !== null && state.receipt !== null;
   const final = state !== null && pending !== null && /final|submi/i.test(state.phase);
   const frame = state?.frame?.startsWith('data:image/') ? state.frame : null;
+  // Continue means: the agent's next allowed step, the person's own security check, or settling an unknown submit.
+  const phase = state?.phase ?? '';
+  const canAdvance = human ? phase === 'human-check' : ['ready', 'reconciliation'].includes(phase);
+  const advanceLabel = human ? 'Complete security check (you)' : phase === 'reconciliation' ? 'Check the portal record' : 'Continue practice';
 
   return (
     <section className="card practice" aria-labelledby="practice-title" aria-busy={busy}>
@@ -261,7 +281,11 @@ function Practice({ locked }: { locked: boolean }) {
           {state ? 'Practice details may be out of date; showing the last known state.' : 'Practice state is unavailable.'} Error code: {loadError}
         </p>
       )}
-      {state?.error && <p className="failure" role="alert">Practice session error: {state.error}</p>}
+      {state?.error && (
+        <p className="failure" role="alert">
+          {PRACTICE_NOTES[state.error] ?? 'The practice stopped.'} Practice session error: {state.error}
+        </p>
+      )}
 
       {state === null ? (
         <p>{loadError ? <button onClick={() => void load()}>Retry</button> : 'Loadingâ€¦'}</p>
@@ -313,7 +337,7 @@ function Practice({ locked }: { locked: boolean }) {
 
       <div className="controls" role="group" aria-label="Practice controls">
         <button className="primary" disabled={!ready || !closed} onClick={onClick('start')}>Start practice</button>
-        <button disabled={!open || human || pending !== null || complete} onClick={onClick('advance')}>Continue practice</button>
+        <button disabled={!open || pending !== null || complete || !canAdvance} onClick={onClick('advance')}>{advanceLabel}</button>
         <button disabled={!open || human || complete} onClick={onClick('take')}>Take control</button>
         <button disabled={!open || !human} onClick={onClick('handback')}>Hand back</button>
         <button className="cancel" disabled={!open} onClick={onClick('close')}>Close practice</button>

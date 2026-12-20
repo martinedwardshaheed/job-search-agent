@@ -160,6 +160,15 @@ if (!app.requestSingleInstanceLock()) {
     window.focus();
   });
   app.on('window-all-closed', () => app.quit());
+  // Quit only after the practice browser and portal are stopped and settled.
+  let practiceClosed = false;
+  app.on('before-quit', (event) => {
+    if (practiceClosed || !host) return;
+    event.preventDefault();
+    practiceClosed = true;
+    const failed = (error: unknown) => console.error(`Desk practice close failed: ${safeCode(error)}`);
+    void host.closePractice().catch(failed).finally(() => app.quit());
+  });
 
   app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
