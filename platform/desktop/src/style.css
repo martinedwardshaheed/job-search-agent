@@ -48,7 +48,7 @@ h2:focus-visible { outline: 3px solid var(--honey); }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 18px; }
 header p { margin: 0; }
 .screen[hidden] { display: none; }
-.card > h3:first-child, .card > .heading:first-child h3 { margin-top: 0; }
+.alert > h3:first-child, .card > h3:first-child, .card > .heading:first-child h3 { margin-top: 0; }
 
 .muted { color: var(--muted); }
 .lead { font-size: 1.05rem; font-weight: 600; }
@@ -104,6 +104,9 @@ time { color: var(--muted); font-size: .8rem; }
 .receipt-detail { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .receipt-detail dd { font-size: .95rem; }
 .jobs h4 { margin: 14px 0 4px; }
+.backups { list-style: none; margin: 8px 0 0; padding: 0; }
+.backups li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.controls.inline { margin-top: 0; }
 .timeline li { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 4px 0; border-top: 1px dashed var(--line); }
 
 /* Live desk */

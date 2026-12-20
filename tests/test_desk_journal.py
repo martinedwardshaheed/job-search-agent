@@ -112,3 +112,85 @@ def test_practice_list_is_newest_first_without_workspace_paths(tmp_path):
     assert runs[1]['receipt']['reference'] == 'MOCK-0001' and 'run_id' not in runs[1]['receipt']
     assert runs[0]['receipt'] is None and runs[0]['events'][0]['type'] == 'practice.opened'
     assert [e['type'] for e in runs[1]['events']][-1] == 'practice.phase'
+
+
+# ---- P6 store health: fresh install, damaged file, update and rollback, backup rotation
+def listed(path):
+    from contextlib import closing
+    with closing(j.connect(path)) as db:          # Windows keeps an open file locked
+        return practice(db, 'practice.list')['runs']
+
+def test_fresh_install_takes_one_daily_backup(tmp_path):
+    state = j.startup(tmp_path / 'desk.sqlite3')
+    assert state['status'] == 'fresh' and state['schema'] == j.SUPPORTED
+    assert [b['kind'] for b in state['backups']] == ['daily']
+    assert [b['kind'] for b in j.startup(tmp_path / 'desk.sqlite3')['backups']] == ['daily']    # not twice a day
+    assert all('/' not in b['name'] and '\\' not in b['name'] for b in state['backups'])
+
+
+def test_damaged_file_is_set_aside_and_the_newest_good_backup_restored(tmp_path):
+    path = tmp_path / 'desk.sqlite3'
+    j.startup(path)
+    db = j.connect(path); practice(db, 'practice.open', runId='run-1', workspace='w'); db.close()
+    good = j.store(path, {'op': 'store.backup'})['saved']
+    (tmp_path / 'backups' / 'desk-manual-v3-20991231T000000000000Z.sqlite3').write_bytes(b'not a database')  # newest, unusable
+    path.write_bytes(b'\x00garbage' * 64)
+    state = j.startup(path)
+    assert state['status'] == 'restored' and state['restored'] == good
+    assert (tmp_path / state['setAside']).read_bytes().startswith(b'\x00garbage')        # kept, not deleted
+    assert listed(path)[0]['id'] == 'run-1'
+    path.write_bytes(b'garbage again')
+    for b in (tmp_path / 'backups').glob('*.sqlite3'):
+        b.unlink()
+    assert j.startup(path)['status'] == 'damaged_fresh'
+
+
+def test_older_data_is_copied_before_migration(tmp_path):
+    import sqlite3
+    path = tmp_path / 'desk.sqlite3'
+    from contextlib import closing
+    with closing(sqlite3.connect(path)) as old, old:
+        old.execute('CREATE TABLE runs(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL)')
+        old.execute("INSERT INTO runs VALUES('r1',1,'paused','search')")
+        old.execute('PRAGMA user_version=2')
+    state = j.startup(path)
+    pre = [b for b in state['backups'] if b['kind'] == 'pre-update']
+    assert state['schema'] == 3 and len(pre) == 1 and pre[0]['schema'] == 2
+    assert j.inspect(tmp_path / 'backups' / pre[0]['name']) == (True, 2)
+
+
+def test_data_from_a_newer_build_is_untouched_until_the_person_restores(tmp_path):
+    import sqlite3
+    path = tmp_path / 'desk.sqlite3'
+    j.startup(path)
+    db = j.connect(path); practice(db, 'practice.open', runId='run-1', workspace='w'); db.close()
+    # What a newer build would do: copy before its migration, then move to schema 4.
+    from contextlib import closing
+    with closing(j.connect(path)) as db:
+        pre = j.take_backup(db, tmp_path / 'backups', 'pre-update')
+    with closing(sqlite3.connect(path)) as newer, newer:
+        newer.execute('CREATE TABLE future(x)'); newer.execute('PRAGMA user_version=4')
+    before = path.read_bytes()
+    state = j.startup(path)
+    assert state['status'] == 'newer' and state['schema'] == 4 and path.read_bytes() == before
+    with pytest.raises(ValueError, match='UNSUPPORTED_SCHEMA'):
+        j.connect(path)
+    for bad in ('../desk.sqlite3', 'desk-manual-v3-x.sqlite3', None):
+        with pytest.raises(ValueError, match='BACKUP_UNKNOWN'):
+            j.restore(path, bad)
+    state = j.restore(path, pre)
+    assert state['status'] == 'restored' and state['schema'] == 3
+    assert j.inspect(tmp_path / state['setAside'])[1] == 4                          # the newer data is kept
+    assert listed(path)[0]['id'] == 'run-1'
+
+
+def test_backup_rotation_keeps_the_newest(tmp_path):
+    path = tmp_path / 'desk.sqlite3'
+    j.startup(path)
+    for _ in range(9):
+        j.store(path, {'op': 'store.backup'})
+    kinds = [b['kind'] for b in j.backups(tmp_path / 'backups')]
+    assert kinds.count('manual') == 7 and kinds.count('daily') == 1
+    (tmp_path / 'backups' / 'desk-manual-v3-1.sqlite3.tmp').write_bytes(b'partial')
+    j.startup(path)
+    assert not list((tmp_path / 'backups').glob('*.tmp'))

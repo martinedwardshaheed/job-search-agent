@@ -2,7 +2,7 @@ import {spawn,spawnSync, type ChildProcess} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {mkdirSync} from 'node:fs';
-import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot,PracticeHistory} from './contracts';
+import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot,PracticeHistory,StoreAction,StoreSnapshot} from './contracts';
 import {PracticeController,PRACTICE_MODES,type PracticeMode} from './practice';
 import {GmailConnector,MemoryVault,endpointsFrom,type Vault} from './gmail';
 import type {GmailAction,GmailSnapshot} from './contracts';
@@ -14,12 +14,18 @@ export class Host {
  private worker=path.resolve(__dirname,'../../persistence/journal.py');
  private practiceController:PracticeController|null=null;
  private gmailConnector:GmailConnector|null=null;
+ /** What the store's startup check found. In 'newer' mode only store operations run. */
+ private storeHealth:StoreSnapshot;
  constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python',private gmailVault:Vault=new MemoryVault(),private openExternal:(url:string)=>Promise<void>=async()=>{throw Error('GMAIL_BROWSER_UNAVAILABLE')}){
-  mkdirSync(path.dirname(databasePath),{recursive:true});this.call({op:'recover'});this.runtimeSync({op:'restore'});
+  mkdirSync(path.dirname(databasePath),{recursive:true});
+  this.storeHealth=this.call({op:'store.startup'});
+  if(this.storeHealth.status!=='newer')this.reopen();
  }
  /** The practice controller, created on first use. Its mode is a host startup option only. */
+ private reopen():void{this.call({op:'recover'});this.runtimeSync({op:'restore'})}
  private practiceHost():PracticeController{
   if(!this.practiceController){
+   if(this.storeHealth.status==='newer')throw Error('STORE_NEWER_VERSION');
    const mode=(process.env.DESK_PRACTICE_MODE||'approve_each_phase') as PracticeMode;
    if(!PRACTICE_MODES.includes(mode))throw Error('INVALID_MODE');
    this.practiceController=new PracticeController({repo:path.resolve(__dirname,'../../..'),python:this.pythonExe,dataDir:path.dirname(this.databasePath),mode,store:(request)=>this.call(request)});
@@ -28,11 +34,14 @@ export class Host {
   return this.practiceController;
  }
  private call(request:unknown):any{
+  const op=String((request as {op?:unknown})?.op??'');
+  if(this.storeHealth?.status==='newer'&&!op.startsWith('store.'))throw Error('STORE_NEWER_VERSION');
   const p=spawnSync(this.pythonExe,[this.worker,this.databasePath],{input:JSON.stringify(request),encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:1024*1024});
   let data;try{data=JSON.parse(p.stdout||'')}catch{throw Error('JOURNAL_UNAVAILABLE')}
   if(!data.ok)throw Error(data.error||'JOURNAL_ERROR');return data.result;
  }
  private runtimeSync(request:unknown):RuntimeSnapshot{
+  if(this.storeHealth.status==='newer')throw Error('STORE_NEWER_VERSION');
   const p=spawnSync(this.pythonExe,[this.runtimeWorker,this.databasePath],{input:JSON.stringify(request),encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:1024*1024});
   if(p.status!==0)throw Error('RUNTIME_UNAVAILABLE');
   try{return {...JSON.parse(p.stdout),busy:this.runtimeChild!==null}}catch{throw Error('RUNTIME_UNAVAILABLE')}
@@ -92,6 +101,24 @@ export class Host {
   return this.practiceHost().act(action,revision,fingerprint);
  }
  async closePractice():Promise<void>{await this.practiceController?.close()}
+ /** The startup finding stays visible for this session; the backup list is read fresh. */
+ store():StoreSnapshot{
+  const now=this.call({op:'store.list'}) as StoreSnapshot;
+  return {...now,status:this.storeHealth.status,restored:this.storeHealth.restored,setAside:this.storeHealth.setAside,saved:this.storeHealth.saved};
+ }
+ storeAction(action:StoreAction,name?:string):StoreSnapshot{
+  if(this.locked)throw Error('SESSION_LOCKED');
+  if(action==='backup'){
+   if(this.storeHealth.status==='newer')throw Error('STORE_NEWER_VERSION');
+   this.storeHealth={...this.storeHealth,saved:(this.call({op:'store.backup'}) as StoreSnapshot).saved};
+   return this.store();
+  }
+  // Restore only replaces data this build cannot open; the replaced file is kept beside it.
+  if(this.storeHealth.status!=='newer')throw Error('RESTORE_NOT_NEEDED');
+  this.storeHealth=this.call({op:'store.restore',name});
+  this.reopen();
+  return this.store();
+ }
  snapshot():Snapshot{return {...this.call({op:'snapshot'}),locked:this.locked}}
  command(type:CommandType,runId:string|null,expectedRevision:number):Snapshot{
   if(this.locked)throw Error('SESSION_LOCKED');

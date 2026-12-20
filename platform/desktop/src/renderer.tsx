@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
+import type { CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
 import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem } from './today';
 
 declare global {
@@ -584,6 +584,83 @@ function Jobs({ history, error }: { history: PracticeHistory | null; error: stri
   );
 }
 
+const BACKUP_KINDS: Record<StoreBackup['kind'], string> = { daily: 'Daily', manual: 'Manual', 'pre-update': 'Before an update' };
+function backupTime(stamp: string): string {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/.exec(stamp);
+  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString() : stamp;
+}
+const backupFrom = (store: StoreSnapshot, name: string | null) => store.backups.find((b) => b.name === name);
+
+/** What the startup check found, in words. Shown on every screen until the session ends. */
+function StoreBanner({ store, go }: { store: StoreSnapshot; go: (screen: Screen) => void }) {
+  if (store.status === 'newer') return (
+    <section className="alert danger" aria-labelledby="store-newer">
+      <h3 id="store-newer">These records are from a newer version of The Desk</h3>
+      <p>They use format {store.schema}; this version reads up to {store.supported}. Nothing was changed and nothing can run. Reinstall the newer version, or restore a backup from before the update.</p>
+      <button onClick={() => go('activity')}>See backups</button>
+    </section>
+  );
+  if (store.status === 'restored') {
+    const from = backupFrom(store, store.restored);
+    const damaged = store.setAside?.includes('.damaged-');
+    return (
+      <p className="alert" role="status">
+        {damaged ? 'The Desk’s records were damaged and were restored from the backup' : 'Restored the backup'} taken {from ? backupTime(from.stamp) : 'earlier'}.
+        {' '}The {damaged ? 'damaged' : 'replaced'} file was kept as {store.setAside ?? 'a copy'}. Anything recorded after that backup is not shown; practice workspaces on disk were left untouched.
+      </p>
+    );
+  }
+  if (store.status === 'damaged_fresh') return (
+    <p className="alert danger" role="status">The Desk’s records were damaged and no usable backup was found, so it started with empty records. The damaged file was kept as {store.setAside}.</p>
+  );
+  return null;
+}
+
+function Backups({ store, setStore, locked }: { store: StoreSnapshot | null; setStore: (next: StoreSnapshot) => void; locked: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState<string | null>(null);
+  if (!store) return null;
+  const newer = store.status === 'newer';
+  async function act(action: 'backup' | 'restore', name?: string) {
+    setBusy(true); setError('');
+    try { setStore(await window.desk.storeAction(action, name)); setConfirm(null); } catch (cause) { setError(errorCode(cause)); } finally { setBusy(false); }
+  }
+  return (
+    <section className="card" aria-labelledby="backups-title" aria-busy={busy}>
+      <div className="heading">
+        <h3 id="backups-title">Data and backups</h3>
+        <span className="status">Records format {store.schema ?? 'unknown'} · this version reads up to {store.supported}</span>
+      </div>
+      <p className="muted">The Desk copies its records once a day and before an update, keeping the newest few. Backups stay on this computer. Candidate files are not in them; those stay where they are.</p>
+      {error && <p className="failure" role="alert">The backup request could not be completed. Error code: {error}</p>}
+      {store.saved && <p className="success" role="status">Backup saved: {backupTime(backupFrom(store, store.saved)?.stamp ?? '')}.</p>}
+      {store.backups.length === 0 ? <p className="muted">No backups yet.</p> : (
+        <ul className="backups" aria-label="Backups">
+          {store.backups.map((b) => {
+            const usable = b.schema <= store.supported;
+            return (
+              <li key={b.name}>
+                <span><strong>{BACKUP_KINDS[b.kind]}</strong> · {backupTime(b.stamp)} · format {b.schema}</span>
+                {newer && usable && (confirm === b.name ? (
+                  <span className="controls inline" role="group" aria-label="Confirm restore">
+                    <button className="primary" disabled={busy || locked} onClick={() => void act('restore', b.name)}>Yes, restore this backup</button>
+                    <button disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
+                  </span>
+                ) : <button disabled={busy || locked} onClick={() => setConfirm(b.name)}>Restore…</button>)}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {newer && confirm && <p className="alert" role="status">Restoring uses this backup instead of the newer records. The newer records are kept beside it, not deleted, but this version will not show anything recorded after the backup.</p>}
+      <div className="controls">
+        <button disabled={busy || locked || newer} onClick={() => void act('backup')}>Back up now</button>
+      </div>
+    </section>
+  );
+}
+
 function Activity({ snapshot, apply, refresh, locked }: { snapshot: Snapshot | null; apply: (next: Snapshot) => void; refresh: () => Promise<void>; locked: boolean }) {
   const [events, setEvents] = useState<JournalEvent[]>([]);
   const [busy, setBusy] = useState(false);
@@ -696,6 +773,9 @@ function App() {
   const [historyError, setHistoryError] = useState('');
   const [gmail, setGmail] = useState<GmailSnapshot | null>(null);
   const [runtimes, setRuntimes] = useState<RuntimeSnapshot | null>(null);
+  const [store, setStore] = useState<StoreSnapshot | null>(null);
+  // Bumped after a restore: every screen remounts and reads the restored records.
+  const [generation, setGeneration] = useState(0);
   const moved = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -705,8 +785,21 @@ function App() {
     try { setHistory(await window.desk.practiceHistory()); setHistoryError(''); } catch (cause) { setHistoryError(errorCode(cause)); }
   }, []);
 
+  const loadStore = useCallback(async () => {
+    try { setStore(await window.desk.store()); } catch { /* shown through the other screens' errors */ }
+  }, []);
+  // After a restore the records changed under every screen: read everything again.
+  const restored = useCallback((next: StoreSnapshot) => {
+    setStore(next);
+    if (next.status === 'restored') {
+      setPractice(null); setRuntimes(null); setGmail(null);
+      setGeneration((g) => g + 1);
+      void refresh(); void loadHistory();
+    }
+  }, [refresh, loadHistory]);
+
   useEffect(() => {
-    void refresh(); void loadHistory();
+    void refresh(); void loadHistory(); void loadStore();
     // Practice, Gmail and AI connections stay mounted (hidden) and report their state up for Today.
     const onFocus = () => { void refresh(); void loadHistory(); };
     const onHash = () => setScreen(screenFromHash());
@@ -767,11 +860,13 @@ function App() {
         </header>
         <main id="main">
           {locked && <p className="alert" role="status">The Desk is locked. Controls are disabled until the screen is unlocked.</p>}
-          {error && <p className="alert danger" role="alert">The Desk could not read its local state. Error code: {error}</p>}
+          {store && <StoreBanner store={store} go={go} />}
+          {error && store?.status !== 'newer' && <p className="alert danger" role="alert">The Desk could not read its local state. Error code: {error}</p>}
           {recovering && screen !== 'live' && (
             <p className="alert danger" role="status">A practice submission has an unknown outcome. It will not be retried. <button onClick={() => go('live')}>Settle it in the live desk</button></p>
           )}
 
+          <div key={generation}>
           <section className="screen" hidden={screen !== 'today'} aria-labelledby="screen-today-title">
             {title('today', 'Today')}
             <Today items={items} go={go} />
@@ -799,8 +894,10 @@ function App() {
           </section>
           <section className="screen" hidden={screen !== 'activity'} aria-labelledby="screen-activity-title">
             {title('activity', 'Activity')}
+            <Backups store={store} setStore={restored} locked={locked} />
             <Activity snapshot={snapshot} apply={setSnapshot} refresh={refresh} locked={locked} />
           </section>
+          </div>
         </main>
       </div>
     </div>

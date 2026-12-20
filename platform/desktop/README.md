@@ -1,4 +1,4 @@
-# The Desk local shell · P1–P5
+# The Desk local shell · P1–P6
 
 P1 implements a local Electron shell with a fake runtime and a durable SQLite event journal. Start, advance, pause, resume and cancel a practice run. Reload history replays journal events. There are no provider calls, connector operations or external application writes in this phase.
 
@@ -243,3 +243,38 @@ These screens are not built, because the Desk does not yet run against a candida
 - **Analytics** beyond the Jobs summary.
 
 Mobile access to real sessions remains deferred, as the plan says. The 390 px check covers the layout only.
+
+## P6 pilot hardening
+
+See the [pilot guide](../../docs/desk/PILOT.md) for install, data locations, rollback, support instructions, known limits and the sign-off checklist.
+
+- **Store health at every start** (`journal.py` `store.*`, run by `Host` before anything else):
+  - **Damaged file:** quarantined as `desk.sqlite3.damaged-*`, then the newest intact backup is restored. Without one, the Desk starts empty.
+  - **Data from a newer build:** left untouched. Every non-store operation returns `STORE_NEWER_VERSION` until the person restores a backup. Restore sets the current file aside as `desk.sqlite3.replaced-*`.
+  - **Older data:** copied to a *pre-update* backup before migration.
+  - **Daily copy:** taken when the newest is more than 20 hours old.
+  - **Rotation:** daily 7, manual 7, pre-update 3. Interrupted `.tmp` backups are removed.
+  - Backup names are the only file names that cross IPC. `desk:storeAction` accepts `backup`, or `restore` with a name matching the backup pattern.
+- **Vault cleanup:** leftover `.tmp` vault files are removed at start. A credential this computer cannot decrypt is deleted on first read. A locked or absent OS store leaves it for later.
+- **UI:** a notice on every screen for restored, damaged or newer records. **Activity → Data and backups** lists backups and offers **Back up now**. With newer records it offers a two-step **Restore…**, and all screens remount on the restored records.
+- **Fix:** `journal.connect` now closes its handle before refusing a newer schema. Windows kept the file locked otherwise.
+
+### P6 verification
+
+- `tests/test_desk_journal.py`:
+  - a fresh install with one daily backup
+  - a damaged file restored from the newest *usable* backup, or started fresh
+  - a pre-update copy before migration
+  - newer data byte-for-byte untouched until restore, with traversal names refused
+  - rotation and `.tmp` cleanup
+- `test/pilot-ui.test.cjs`, in the real shell:
+  - a fresh install with no warnings
+  - an offline restart with zero network calls and no second daily backup
+  - manual backup
+  - a damaged store restored, with the notice and the kept file
+  - rollback: newer records unchanged, writes refused, the pre-update backup restored, the newer file kept intact
+  - vault cleanup
+
+### P6 limits
+
+No signed or packaged build, and no auto-update: these need a certificate and a distribution decision. Pilot sign-off is the developer's, using the checklist in the pilot guide. Real submissions stay disabled.

@@ -6,20 +6,29 @@ receipts hold codes, identifiers and timestamps only: never answers, CV text, fi
 paths of candidate documents, reservation tokens or session secrets."""
 import json
 import re
+import shutil
 import sqlite3
 import sys
 import uuid
-from datetime import datetime, timezone
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 PHASES = ['search','shortlist','documents','review','submitting','receipt']
 TYPES = {'run.start','run.pause','run.resume','run.cancel','run.advance'}
+
+SUPPORTED=3
 
 def connect(path):
     db=sqlite3.connect(path, timeout=10)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     version=db.execute('PRAGMA user_version').fetchone()[0]
-    if version>3: raise ValueError('UNSUPPORTED_SCHEMA')
+    if version>SUPPORTED:
+        db.close();raise ValueError('UNSUPPORTED_SCHEMA')
+    if version<SUPPORTED and db.execute('SELECT COUNT(*) FROM sqlite_master').fetchone()[0]:
+        # Existing data from an older build: keep a copy from before the update, for rollback.
+        take_backup(db,Path(path).parent/'backups','pre-update',version)
     with db:
         db.execute('CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS events(run_id TEXT NOT NULL REFERENCES runs(id), seq INTEGER NOT NULL, event_id TEXT UNIQUE NOT NULL, stamp TEXT NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(run_id,seq))')
@@ -182,11 +191,104 @@ def practice(db,req):
         db.commit();return result
     except Exception:db.rollback();raise
 
+# ---- P6 store health: damaged files, data from a newer build, rotating backups
+BACKUP=re.compile(r'^desk-(daily|manual|pre-update)-v([0-9]{1,3})-([0-9]{8}T[0-9]{12}Z)\.sqlite3$')
+KEEP={'daily':7,'manual':7,'pre-update':3}
+
+def stamp():return datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+
+def inspect(path):
+    """(intact, schema) of a database file, read-only. Not a database: (False, None)."""
+    try:
+        with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
+            intact=db.execute('PRAGMA quick_check').fetchone()[0]=='ok'
+            return intact,db.execute('PRAGMA user_version').fetchone()[0]
+    except sqlite3.DatabaseError:
+        return False,None
+
+def backups(folder):
+    out=[]
+    for f in Path(folder).glob('desk-*.sqlite3'):
+        m=BACKUP.match(f.name)
+        if m:out.append(dict(name=f.name,kind=m[1],schema=int(m[2]),stamp=m[3]))
+    return sorted(out,key=lambda b:b['stamp'],reverse=True)
+
+def take_backup(db,folder,kind,schema=None):
+    folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
+    schema=db.execute('PRAGMA user_version').fetchone()[0] if schema is None else schema
+    name=f'desk-{kind}-v{schema}-{stamp()}.sqlite3';tmp=folder/(name+'.tmp')
+    with closing(sqlite3.connect(tmp)) as target:db.backup(target)
+    tmp.replace(folder/name)
+    for old in [b for b in backups(folder) if b['kind']==kind][KEEP[kind]:]:(folder/old['name']).unlink(missing_ok=True)
+    return name
+
+def set_aside(path,label):
+    """Never delete the person's data: move it (and its rollback journal) next to itself."""
+    p=Path(path);aside=p.with_name(f'{p.name}.{label}-{stamp()}')
+    p.replace(aside)
+    hot=p.with_name(p.name+'-journal')
+    if hot.exists():hot.replace(aside.with_name(aside.name+'-journal'))
+    return aside.name
+
+def store_state(path,status,**extra):
+    folder=Path(path).parent/'backups'
+    intact,schema=inspect(path) if Path(path).exists() else (True,None)
+    state=dict(status=status,schema=schema,supported=SUPPORTED,backups=backups(folder),restored=None,setAside=None,saved=None)
+    state.update(extra);return state
+
+def startup(path):
+    """Before anything else opens the store. Returns what happened, for the person to see."""
+    p=Path(path);folder=p.parent/'backups';folder.mkdir(parents=True,exist_ok=True)
+    for t in folder.glob('*.tmp'):t.unlink(missing_ok=True)          # an interrupted backup
+    status,extra='ok',{}
+    if not p.exists() or p.stat().st_size==0:
+        status='fresh'
+    else:
+        intact,schema=inspect(p)
+        if intact and schema is not None and schema>SUPPORTED:
+            return store_state(p,'newer')                          # written by a newer build: touch nothing
+        if not intact:
+            extra['setAside']=set_aside(p,'damaged')
+            good=next((b for b in backups(folder) if b['schema']<=SUPPORTED and inspect(folder/b['name'])==(True,b['schema'])),None)
+            if good:
+                shutil.copyfile(folder/good['name'],p);status='restored';extra['restored']=good['name']
+            else:status='damaged_fresh'
+    with closing(connect(p)) as db:                                  # migrates, with a pre-update copy
+        newest=next((b for b in backups(folder) if b['kind'] in ('daily','manual')),None)
+        due=newest is None or datetime.strptime(newest['stamp'],'%Y%m%dT%H%M%S%fZ').replace(tzinfo=timezone.utc)<datetime.now(timezone.utc)-timedelta(hours=20)
+        if due:take_backup(db,folder,'daily')
+    return store_state(p,status,**extra)
+
+def restore(path,name):
+    """The person chose a backup. The current file is set aside, never deleted."""
+    p=Path(path);folder=p.parent/'backups'
+    chosen=next((b for b in backups(folder) if b['name']==name),None) if isinstance(name,str) else None
+    if not chosen:raise ValueError('BACKUP_UNKNOWN')
+    if chosen['schema']>SUPPORTED or inspect(folder/name)!=(True,chosen['schema']):raise ValueError('BACKUP_UNUSABLE')
+    aside=set_aside(p,'replaced') if p.exists() else None
+    shutil.copyfile(folder/name,p)
+    with closing(connect(p)):pass
+    return store_state(p,'restored',restored=name,setAside=aside)
+
+def store(path,req):
+    op=req['op']
+    if op=='store.startup':return startup(path)
+    if op=='store.list':
+        intact,schema=inspect(path)
+        return store_state(path,'newer' if intact and schema and schema>SUPPORTED else 'ok')
+    if op=='store.restore':return restore(path,req.get('name'))
+    if op=='store.backup':
+        with closing(connect(path)) as db:name=take_backup(db,Path(path).parent/'backups','manual')
+        return store_state(path,'ok',saved=name)
+    raise ValueError('INVALID_OPERATION')
+
 def main():
     try:
         raw=sys.stdin.read(16385)
         if len(raw)>16384:raise ValueError('TOO_LARGE')
         req=json.loads(raw)
+        if isinstance(req.get('op'),str) and req['op'].startswith('store.'):
+            print(json.dumps({'ok':True,'result':store(sys.argv[1],req)}));return
         with connect(sys.argv[1]) as db:
             op=req.get('op')
             if op=='snapshot':result=snapshot(db)
