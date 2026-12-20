@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, shell, type
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CalendarAction, CommandType, DraftInput, DraftsAction, PhoneAction, DriveAction, GmailAction, PracticeAction, Provider, RuntimeAction, StoreAction } from './contracts';
+import type { ApiAction, CalendarAction, CommandType, DraftInput, DraftsAction, PhoneAction, DriveAction, GmailAction, PracticeAction, Provider, RuntimeAction, StoreAction } from './contracts';
 import { MemoryVault } from './gmail';
 import { Host } from './host';
 import { SafeStorageVault } from './vault';
@@ -114,6 +114,16 @@ function registerIpc(): void {
     if (args.length === 1 && typeof action === 'string' && DRIVE_PLAIN.has(action)) return desk.driveAction(action as DriveAction);
     if (args.length === 2 && action === 'upload' && typeof arg === 'string' && BACKUP_NAME.test(arg)) return desk.driveAction('upload', arg);
     if (args.length === 2 && action === 'download' && typeof arg === 'string' && DRIVE_ID.test(arg)) return desk.driveAction('download', arg);
+    return invalid();
+  });
+  handle('desk:api', (desk, args) => (args.length === 0 ? desk.api() : invalid()));
+  handle('desk:apiAction', (desk, args) => {
+    const [action, arg] = args;
+    if (args.length === 1 && (action === 'forget' || action === 'check')) return desk.apiAction(action as ApiAction);
+    // The key travels once, renderer to main, and is never returned.
+    if (args.length === 2 && action === 'save' && typeof arg === 'string' && arg.length <= 300) return desk.apiAction('save', arg);
+    if (args.length === 2 && action === 'cap' && typeof arg === 'number') return desk.apiAction('cap', arg);
+    if (args.length === 2 && action === 'diagnostic' && typeof arg === 'string' && /^[a-z0-9.-]{3,64}$/.test(arg)) return desk.apiAction('diagnostic', arg);
     return invalid();
   });
   handle('desk:phone', (desk, args) => (args.length === 0 ? desk.phone() : invalid()));
@@ -237,7 +247,7 @@ if (!app.requestSingleInstanceLock()) {
     // DESK_TEST_MEMORY_VAULT keeps the Gmail token in memory only (tests on machines without an OS secret store).
     const memory = process.env.DESK_TEST_MEMORY_VAULT === '1';
     const vault = memory ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'));
-    const vaultFor = (provider: 'calendar' | 'drive' | 'drafts' | 'phone') => (memory ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'), 'local', provider));
+    const vaultFor = (provider: 'calendar' | 'drive' | 'drafts' | 'phone' | 'anthropic-api') => (memory ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'), 'local', provider));
     host = new Host(join(app.getPath('userData'), 'desk.sqlite3'), undefined, vault, (url) => shell.openExternal(url), vaultFor);
     if (powerMonitor.getSystemIdleState(60) === 'locked') setLocked(true);
     powerMonitor.on('lock-screen', () => {

@@ -19,6 +19,8 @@ export interface DeskAPI {
  drive():Promise<DriveSnapshot>;
  drafts():Promise<DraftsSnapshot>;
  phone():Promise<PhoneSnapshot>;
+ api():Promise<ApiSnapshot>;
+ apiAction(action:ApiAction,arg?:string|number):Promise<ApiSnapshot>;
  phoneAction(action:PhoneAction,arg?:string):Promise<PhoneSnapshot>;
  draftsAction(action:DraftsAction,arg?:DraftInput|string):Promise<DraftsSnapshot>;
  draftLog():Promise<DraftLogEntry[]>;
@@ -117,3 +119,13 @@ export interface PhoneSnapshot {
 }
 /** What the phone page shows: Today's titles only, nothing when locked. */
 export interface PhoneStatus {locked:boolean; updated:string; items:{kind:string; title:string}[];}
+
+/** P11 API billing: an opt-in key, a monthly cap, metering. Estimates only; the provider's bill is authoritative. */
+export type ApiAction='save'|'forget'|'check'|'cap'|'diagnostic';
+export interface ApiUsageEntry {stamp:string; model:string; input:number; write5m:number; write1h:number; cacheRead:number; output:number; usd:number|null; outcome:string; prices:string;}
+export interface ApiPriceRow {id:string; label:string; input:number; write5m:number; write1h:number; cacheRead:number; output:number;}
+export interface ApiSnapshot {
+ status:'none'|'saved'|'checked'; keyHint:string|null; cap:number|null; spentThisMonth:number; unpricedThisMonth:number;
+ busy:boolean; lastError:string|null; models:string[]|null;
+ prices:{source:string; retrieved:string; models:ApiPriceRow[]}; recent:ApiUsageEntry[];
+}

@@ -41,6 +41,8 @@ def connect(path):
         # P9, additive (older builds ignore it): which approved Gmail drafts were created. Metadata
         # only: a fingerprint prefix and a recipient count, never addresses, subjects or text.
         db.execute('CREATE TABLE IF NOT EXISTS draft_log(id TEXT PRIMARY KEY, stamp TEXT NOT NULL, fp TEXT NOT NULL, recipients INTEGER NOT NULL, outcome TEXT NOT NULL)')
+        # P11, additive: metered paid API responses with a USD estimate in micro-dollars (NULL = unpriced).
+        db.execute('CREATE TABLE IF NOT EXISTS api_usage(stamp TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, write5m INTEGER NOT NULL, write1h INTEGER NOT NULL, cache_read INTEGER NOT NULL, output INTEGER NOT NULL, usd_micros INTEGER, outcome TEXT NOT NULL, prices TEXT NOT NULL)')
         db.execute('PRAGMA user_version=3')
     return db
 
@@ -207,6 +209,26 @@ def drafts(db,req):
         return {'drafts':[dict(r) for r in db.execute('SELECT stamp,fp,recipients,outcome FROM draft_log ORDER BY stamp DESC, rowid DESC LIMIT 20')]}
     raise ValueError('INVALID_OPERATION')
 
+def api(db,req):
+    op=req['op']
+    if op=='api.record':
+        counts=[req.get(k) for k in ('input','write5m','write1h','cacheRead','output')]
+        usd=req.get('usd')
+        if not (isinstance(req.get('model'),str) and re.match(r'^[a-z0-9.-]{3,64}$',req['model'])) or any(type(c) is not int or c<0 for c in counts) \
+                or not (usd is None or (type(usd) in (int,float) and 0<=usd<1000)) or not (isinstance(req.get('outcome'),str) and re.match(r'^[a-z_]{1,32}$',req['outcome'])) \
+                or not (isinstance(req.get('prices'),str) and re.match(r'^\d{4}-\d{2}-\d{2}$',req['prices'])):
+            raise ValueError('INVALID_API_RECORD')
+        with db:db.execute('INSERT INTO api_usage VALUES(?,?,?,?,?,?,?,?,?,?)',(now(),req['model'],*counts,None if usd is None else round(usd*1e6),req['outcome'],req['prices']))
+        return {'recorded':True}
+    if op=='api.month':
+        month=datetime.now(timezone.utc).strftime('%Y-%m')
+        r=db.execute('SELECT COALESCE(SUM(usd_micros),0),SUM(usd_micros IS NULL) FROM api_usage WHERE substr(stamp,1,7)=?',(month,)).fetchone()
+        return {'usd':r[0]/1e6,'unpriced':r[1] or 0}
+    if op=='api.list':
+        return {'usage':[dict(stamp=r['stamp'],model=r['model'],input=r['input'],write5m=r['write5m'],write1h=r['write1h'],cacheRead=r['cache_read'],output=r['output'],
+            usd=None if r['usd_micros'] is None else r['usd_micros']/1e6,outcome=r['outcome'],prices=r['prices']) for r in db.execute('SELECT * FROM api_usage ORDER BY stamp DESC, rowid DESC LIMIT 20')]}
+    raise ValueError('INVALID_OPERATION')
+
 # ---- P6 store health: damaged files, data from a newer build, rotating backups
 BACKUP=re.compile(r'^desk-(daily|manual|pre-update)-v([0-9]{1,3})-([0-9]{8}T[0-9]{12}Z)\.sqlite3$')
 KEEP={'daily':7,'manual':7,'pre-update':3}
@@ -338,6 +360,7 @@ def main():
             elif op=='replay':result=replay(db,req['runId'],req['after'])
             elif isinstance(op,str) and op.startswith('practice.'):result=practice(db,req)
             elif isinstance(op,str) and op.startswith('drafts.'):result=drafts(db,req)
+            elif isinstance(op,str) and op.startswith('api.'):result=api(db,req)
             elif op=='backup':
                 with sqlite3.connect(sys.argv[2]) as target:db.backup(target)
                 result={'saved':True}
