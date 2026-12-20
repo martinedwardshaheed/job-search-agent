@@ -9,7 +9,8 @@ const LONG={timeout:60000};
 function phone(url,fingerprint){
  const u=new URL(url);let cookie='';
  const go=(method,p,body)=>new Promise((resolve,reject)=>{
-  const r=https.request({host:u.hostname,port:u.port,method,path:p,rejectUnauthorized:false,
+  // agent:false: a fresh TLS handshake each time, so the certificate is really presented (a resumed session may not carry it).
+  const r=https.request({host:u.hostname,port:u.port,method,path:p,rejectUnauthorized:false,agent:false,
    headers:{...(cookie?{Cookie:cookie}:{}),...(body!==undefined?{'Content-Type':'application/x-www-form-urlencoded',Origin:u.origin}:{})}},res=>{
    const seen=res.socket.getPeerCertificate().fingerprint256;
    if(seen!==fingerprint)return reject(new Error('fingerprint mismatch'));
