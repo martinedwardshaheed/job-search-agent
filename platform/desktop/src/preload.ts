@@ -7,6 +7,8 @@ const desk: DeskAPI = {
   replay: (runId, after) => ipcRenderer.invoke('desk:replay', runId, after),
   runtimes: () => ipcRenderer.invoke('desk:runtimes'),
   runtime: (action, provider) => ipcRenderer.invoke('desk:runtime', action, provider),
+  gmail: () => ipcRenderer.invoke('desk:gmail'),
+  gmailAction: (action) => ipcRenderer.invoke('desk:gmailAction', action),
   practiceState: () => ipcRenderer.invoke('desk:practiceState'),
   practice: (action, revision, fingerprint) => (fingerprint === undefined
     ? ipcRenderer.invoke('desk:practice', action, revision)

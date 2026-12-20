@@ -80,3 +80,7 @@ h1,h2 { letter-spacing:-.035em; }
 .approval code { display:block; overflow-wrap:anywhere; }
 .receipt { margin-top:20px; border:1px solid var(--teal); border-radius:12px; padding:16px; }
 .receipt p { margin-bottom:0; overflow-wrap:anywhere; }
+
+.inbox { list-style:none; margin:12px 0 0; padding:0; }
+.inbox li { border-top:1px solid var(--line); padding:10px 0; overflow-wrap:anywhere; }
+.inbox li.suspicious { border-left:4px solid var(--coral); padding-left:10px; }
