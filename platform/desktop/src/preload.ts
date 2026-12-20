@@ -7,6 +7,10 @@ const desk: DeskAPI = {
   replay: (runId, after) => ipcRenderer.invoke('desk:replay', runId, after),
   runtimes: () => ipcRenderer.invoke('desk:runtimes'),
   runtime: (action, provider) => ipcRenderer.invoke('desk:runtime', action, provider),
+  practiceState: () => ipcRenderer.invoke('desk:practiceState'),
+  practice: (action, revision, fingerprint) => (fingerprint === undefined
+    ? ipcRenderer.invoke('desk:practice', action, revision)
+    : ipcRenderer.invoke('desk:practice', action, revision, fingerprint)),
 };
 
 contextBridge.exposeInMainWorld('desk', Object.freeze(desk));

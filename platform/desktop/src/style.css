@@ -71,3 +71,12 @@ h1,h2 { letter-spacing:-.035em; }
 .success { color:var(--teal); font-weight:700; }
 .failure { color:var(--coral); }
 .hint { margin-bottom:0; font-size:.8rem; }
+
+.practice h3 { margin:0; font-size:1.1rem; }
+.practice h4 { margin:12px 0 4px; font-size:.9rem; }
+.frame { margin:16px 0 0; }
+.frame img { display:block; max-width:100%; height:auto; border:1px solid var(--line); border-radius:12px; }
+.approval pre { margin:0; max-height:320px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--midnight); border-radius:9px; padding:12px; font-size:.85rem; }
+.approval code { display:block; overflow-wrap:anywhere; }
+.receipt { margin-top:20px; border:1px solid var(--teal); border-radius:12px; padding:16px; }
+.receipt p { margin-bottom:0; overflow-wrap:anywhere; }

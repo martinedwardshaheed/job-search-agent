@@ -4,6 +4,8 @@ export interface JournalEvent {schemaVersion:1; runId:string; seq:number; eventI
 export interface Snapshot {schemaVersion:1; run:Run|null; events:JournalEvent[]; locked:boolean;}
 export interface DeskAPI {
  snapshot():Promise<Snapshot>;
+ practiceState():Promise<PracticeSnapshot>;
+ practice(action:PracticeAction,revision:number,fingerprint?:string):Promise<PracticeSnapshot>;
  runtimes():Promise<RuntimeSnapshot>;
  runtime(action:RuntimeAction,provider:Provider):Promise<RuntimeSnapshot>;
  command(type:CommandType,runId:string|null,expectedRevision:number):Promise<Snapshot>;
@@ -22,3 +24,10 @@ export interface RuntimeConnection {
  lastCheck:'passed'|null;
 }
 export interface RuntimeSnapshot {connections:RuntimeConnection[];busy:boolean;}
+
+export type PracticeAction='start'|'advance'|'approve'|'skip'|'take'|'handback'|'close';
+export interface PracticeSnapshot {
+ revision:number; phase:string; owner:'agent'|'human'; frame:string|null;
+ pending:{fingerprint:string;summary:string;payload:Record<string,unknown>}|null;
+ receipt:string|null; error:string|null;
+}

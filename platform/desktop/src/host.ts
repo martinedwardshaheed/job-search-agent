@@ -2,7 +2,7 @@ import {spawn,spawnSync, type ChildProcess} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {mkdirSync} from 'node:fs';
-import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot} from './contracts';
+import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot} from './contracts';
 export class Host {
  private locked=false;
  private runtimeChild:ChildProcess|null=null;
@@ -52,6 +52,14 @@ export class Host {
    child.stdin.end(JSON.stringify({op:action,provider,requestId:randomUUID()}));
   });
  }
+ // P3 handoff scaffold. No approval or browser action is exposed until integration tests pass.
+ async practiceState():Promise<PracticeSnapshot>{
+  return {revision:0,phase:'unavailable',owner:'agent',frame:null,pending:null,receipt:null,error:'P3_NOT_READY'};
+ }
+ async practice(_action:PracticeAction,_revision:number,_fingerprint?:string):Promise<PracticeSnapshot>{
+  throw Error('P3_NOT_READY');
+ }
+ async closePractice():Promise<void>{}
  snapshot():Snapshot{return {...this.call({op:'snapshot'}),locked:this.locked}}
  command(type:CommandType,runId:string|null,expectedRevision:number):Snapshot{
   if(this.locked)throw Error('SESSION_LOCKED');

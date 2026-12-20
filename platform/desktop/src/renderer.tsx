@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CommandType, DeskAPI, JournalEvent, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
+import type { CommandType, DeskAPI, JournalEvent, PracticeAction, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
 
 declare global {
   interface Window { desk: DeskAPI; }
@@ -70,7 +70,7 @@ function ConnectionCard({ provider, name, connection, disabled, onAction }: {
       {connection?.status === 'limited' && (
         <p>Limit reset: {formatReset(connection.quota?.resetsAt)}. The Desk will not retry automatically.</p>
       )}
-      {connection?.lastCheck === 'passed' && <p className="success" role="status">✓ Last subscription check passed.</p>}
+      {connection?.lastCheck === 'passed' && <p className="success" role="status">âœ“ Last subscription check passed.</p>}
       {lastError && <p className="failure">Last error code: {/^[A-Za-z][A-Za-z0-9_]{0,48}$/.test(lastError) ? lastError : 'RUNTIME_ERROR'}</p>}
 
       <dl>
@@ -156,7 +156,7 @@ function Connections({ locked }: { locked: boolean }) {
     <section className="card" aria-labelledby="connections-title" aria-busy={busy}>
       <h2 id="connections-title">AI connections</h2>
       <p className="muted">Uses your existing subscriptions through the installed official clients. These connections do not drive the demo workflow below.</p>
-      <p className="muted" role="status">{busy ? 'A connection operation is in progress…' : ''}</p>
+      <p className="muted" role="status">{busy ? 'A connection operation is in progressâ€¦' : ''}</p>
       {actionError && <p className="failure" role="alert">The connection request could not be completed. Error code: {actionError}</p>}
       {loadError && (
         <p className="failure" role="alert">
@@ -174,6 +174,149 @@ function Connections({ locked }: { locked: boolean }) {
             onAction={(action, provider) => void act(action, provider)}
           />
         ))}
+      </div>
+    </section>
+  );
+}
+
+function Practice({ locked }: { locked: boolean }) {
+  const [state, setState] = useState<PracticeSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  // Bumped around each action, so that older state replies are dropped.
+  const epoch = useRef(0);
+  const inFlight = useRef(false);
+
+  // Read only: loading the state never starts the browser.
+  const load = useCallback(async () => {
+    const started = epoch.current;
+    try {
+      const next = await window.desk.practiceState();
+      if (started !== epoch.current) return;
+      setState(next);
+      setLoadError('');
+    } catch (cause) {
+      if (started === epoch.current) setLoadError(errorCode(cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [load]);
+
+  async function act(action: PracticeAction, fingerprint?: string) {
+    if (inFlight.current || !state) return;
+    inFlight.current = true;
+    epoch.current += 1;
+    setBusy(true);
+    setActionError('');
+    try {
+      const next = await window.desk.practice(action, state.revision, fingerprint);
+      epoch.current += 1;
+      setState(next);
+      setLoadError('');
+    } catch (cause) {
+      epoch.current += 1;
+      setActionError(errorCode(cause));
+      // The view may be stale, so fetch the host's current state. Nothing is retried.
+      await load();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  /** The second click of a double-click must not trigger whatever appeared under the pointer. */
+  function onClick(action: PracticeAction, fingerprint?: string) {
+    return (event: { detail: number }) => {
+      if (event.detail <= 1) void act(action, fingerprint);
+    };
+  }
+
+  const pending = state?.pending ?? null;
+  const closed = state !== null && (/^(idle|closed)$/i.test(state.phase)
+    || (state.frame === null && pending === null && state.receipt === null && state.error === null && state.owner === 'agent'));
+  const ready = state !== null && state.phase !== 'unavailable' && !locked && !busy;
+  const open = ready && !closed;
+  const human = state?.owner === 'human';
+  const complete = state !== null && state.receipt !== null;
+  const final = state !== null && pending !== null && /final|submi/i.test(state.phase);
+  const frame = state?.frame?.startsWith('data:image/') ? state.frame : null;
+
+  return (
+    <section className="card practice" aria-labelledby="practice-title" aria-busy={busy}>
+      <div className="heading">
+        <h2 id="practice-title">Practice application</h2>
+        <span className="status">Local practice portal Â· fictional data</span>
+      </div>
+      <p className="muted">A rehearsal against a practice portal on this computer, using made-up applicant details. Nothing is sent to a real employer.</p>
+      <p className="muted" role="status">{busy ? 'A practice action is in progressâ€¦' : ''}</p>
+      {actionError && <p className="failure" role="alert">The practice action could not be completed. Check the current state before trying again. Error code: {actionError}</p>}
+      {loadError && (
+        <p className="failure" role="alert">
+          {state ? 'Practice details may be out of date; showing the last known state.' : 'Practice state is unavailable.'} Error code: {loadError}
+        </p>
+      )}
+      {state?.error && <p className="failure" role="alert">Practice session error: {state.error}</p>}
+
+      {state === null ? (
+        <p>{loadError ? <button onClick={() => void load()}>Retry</button> : 'Loadingâ€¦'}</p>
+      ) : (
+        <dl role="status">
+          <div><dt>Phase</dt><dd>{state.phase}</dd></div>
+          <div><dt>Owner</dt><dd>{human ? 'You (execution paused)' : 'Agent'}</dd></div>
+          <div><dt>Revision</dt><dd>{state.revision}</dd></div>
+        </dl>
+      )}
+
+      {human && (
+        <p className="alert">
+          You have control and execution is paused. This is a supervised fixture handoff, not automated one-time-code entry. The screenshot below is display only. Handing back cancels any earlier consent and creates a fresh review.
+        </p>
+      )}
+
+      {frame && (
+        <figure className="frame">
+          <img src={frame} alt="Screenshot of the local practice portal" />
+          <figcaption className="muted">Screenshot only; clicking or typing on it does nothing.</figcaption>
+        </figure>
+      )}
+
+      {pending && (
+        // Keyed so that focus on an approve button never carries over to a different payload.
+        <div key={pending.fingerprint} className="alert approval" role="group" aria-labelledby="approval-title">
+          <h3 id="approval-title">{final ? 'Approve final submission' : 'Your approval is needed'}</h3>
+          <p>{pending.summary}</p>
+          <h4>Exact payload</h4>
+          <pre tabIndex={0}>{JSON.stringify(pending.payload, null, 2)}</pre>
+          <h4>Fingerprint</h4>
+          <code>{pending.fingerprint}</code>
+          <div className="controls">
+            <button className="primary" disabled={!open || human} onClick={onClick('approve', pending.fingerprint)}>
+              {final ? 'Approve final submission' : 'Approve application'}
+            </button>
+            <button disabled={!open || human} onClick={onClick('skip')}>Skip application</button>
+          </div>
+        </div>
+      )}
+
+      {state?.receipt && (
+        <div className="receipt" role="status">
+          <h3>Practice receipt</h3>
+          <p>{state.receipt}</p>
+        </div>
+      )}
+
+      <div className="controls" role="group" aria-label="Practice controls">
+        <button className="primary" disabled={!ready || !closed} onClick={onClick('start')}>Start practice</button>
+        <button disabled={!open || human || pending !== null || complete} onClick={onClick('advance')}>Continue practice</button>
+        <button disabled={!open || human || complete} onClick={onClick('take')}>Take control</button>
+        <button disabled={!open || !human} onClick={onClick('handback')}>Hand back</button>
+        <button className="cancel" disabled={!open} onClick={onClick('close')}>Close practice</button>
       </div>
     </section>
   );
@@ -253,7 +396,7 @@ function App() {
           <p className="eyebrow">Midnight &amp; Honey</p>
           <h1>The Desk</h1>
         </div>
-        <p className="badge">Demo workflow · fake runtime</p>
+        <p className="badge">Demo workflow Â· fake runtime</p>
       </header>
 
       <main aria-busy={busy}>
@@ -268,10 +411,12 @@ function App() {
 
         <Connections locked={snapshot?.locked ?? false} />
 
+        <Practice locked={snapshot?.locked ?? false} />
+
         <section className="card" aria-labelledby="run-title">
           <h2 id="run-title">Current run (demo)</h2>
           <p className="muted">Simulated by a local fake runtime. It takes no external actions; live workflow automation is not available yet.</p>
-          {snapshot === null ? <p>{error ? 'Run state is unavailable.' : 'Loading…'}</p> : run === null ? (
+          {snapshot === null ? <p>{error ? 'Run state is unavailable.' : 'Loadingâ€¦'}</p> : run === null ? (
             <p>No run yet. Start the demo to walk through a simulated application.</p>
           ) : (
             <>
@@ -312,7 +457,7 @@ function App() {
                   <strong>{event.type}</strong>
                   <time dateTime={event.timestampUtc}>{event.timestampUtc}</time>
                   {Object.keys(event.redactedBody).length > 0 && (
-                    <span className="body">{Object.entries(event.redactedBody).map(([key, value]) => `${key}: ${value}`).join(' · ')}</span>
+                    <span className="body">{Object.entries(event.redactedBody).map(([key, value]) => `${key}: ${value}`).join(' Â· ')}</span>
                   )}
                 </li>
               ))}
