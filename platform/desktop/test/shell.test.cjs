@@ -9,10 +9,16 @@ test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {t
  try{
   let page=await launch();
   assert.equal(await page.evaluate(()=>typeof window.require),'undefined');
-  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['command','gmail','gmailAction','practice','practiceState','replay','runtime','runtimes','snapshot']);
+  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['command','gmail','gmailAction','practice','practiceHistory','practiceState','replay','runtime','runtimes','snapshot']);
   await assert.rejects(page.evaluate(()=>window.desk.command('fs.write',null,0)),/INVALID_REQUEST/);
   assert.equal((await page.evaluate(()=>window.desk.runtimes())).connections.length,2);
   await assert.rejects(page.evaluate(()=>window.desk.runtime('check','invalid')),/INVALID_REQUEST/);
+  assert.deepEqual(await page.evaluate(()=>window.desk.practiceHistory()),{runs:[]});
+  // The preload sends no arguments: an extra one never reaches the host.
+  assert.deepEqual(await page.evaluate(()=>window.desk.practiceHistory('x')),{runs:[]});
+  await page.evaluate(()=>{location.hash='evil/../x'});
+  await assert.rejects(page.evaluate(()=>window.desk.practiceHistory()),/FORBIDDEN/);
+  await page.evaluate(()=>{location.hash='today'});
   const practice=await page.evaluate(()=>window.desk.practiceState());
   assert.equal(practice.phase,'idle');assert.equal(practice.pending,null);assert.equal(practice.frame,null);
   // Named commands only; approve needs the full 64-hex fingerprint and nothing else carries one.
@@ -38,8 +44,10 @@ test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {t
   assert.equal((await page.evaluate(()=>window.desk.snapshot())).run.id,id);
   const prefs=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());
   assert.equal(prefs.sandbox,true);assert.equal(prefs.contextIsolation,true);assert.equal(prefs.nodeIntegration,false);
-  await page.getByRole('button',{name:/Pause/i}).click();
-  await page.waitForFunction(async()=> (await window.desk.snapshot()).run.status==='paused');
+  await page.getByRole('navigation',{name:'Desk'}).getByRole('button',{name:'Activity'}).click();
+  await page.getByRole('button',{name:/^Pause$/}).click();
+  for(let i=0;i<100&&(await page.evaluate(()=>window.desk.snapshot())).run.status!=='paused';i++)await new Promise(r=>setTimeout(r,100));
+  assert.equal((await page.evaluate(()=>window.desk.snapshot())).run.status,'paused');
   const events=await page.evaluate(async()=>{const s=await window.desk.snapshot();return window.desk.replay(s.run.id,0)});
   assert.deepEqual(events.map(e=>e.seq),[1,2,3]);
   await app.close();app=null;

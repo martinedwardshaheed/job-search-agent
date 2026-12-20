@@ -170,6 +170,14 @@ def practice(db,req):
             result={'forgotten':True}
         elif op=='practice.history':
             result=practice_history(db,safe(req['runId'],'run'))
+        elif op=='practice.list':
+            # For the Jobs and Decisions screens: newest first, without workspace paths.
+            runs=[]
+            for row in db.execute('SELECT id FROM practice_runs ORDER BY created DESC, rowid DESC LIMIT 20').fetchall():
+                h=practice_history(db,row['id']);run=h['run'];run.pop('workspace',None)
+                receipt=h['receipt'];receipt and receipt.pop('run_id',None)
+                runs.append(dict(run,receipt=receipt,events=h['events'][-60:]))
+            result={'runs':runs}
         else:raise ValueError('INVALID_OPERATION')
         db.commit();return result
     except Exception:db.rollback();raise

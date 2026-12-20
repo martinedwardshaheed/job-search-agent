@@ -14,6 +14,8 @@ test('Gmail UI: consent, read, injected mail reported not acted on, revoke',{tim
   // Stand in for the person's default browser: follow Google's redirect back to the Desk.
   await app.evaluate(({shell})=>{shell.openExternal=async url=>{const r=await fetch(url,{redirect:'manual'});const to=r.headers.get('location');if(to)await fetch(to)}});
   const page=await app.firstWindow();await page.waitForFunction(()=>window.desk);
+  const nav=name=>page.getByRole('navigation',{name:'Desk'}).getByRole('button',{name:name});
+  await nav('Inbox').click();
   const card=page.locator('section.gmail');
   assert.equal((await page.evaluate(()=>window.desk.gmail())).status,'disconnected');
   await card.getByRole('button',{name:'Connect Gmail'}).click();
@@ -27,6 +29,13 @@ test('Gmail UI: consent, read, injected mail reported not acted on, revoke',{tim
   assert.match(await warning.innerText(),/Possible scam or manipulation[\s\S]*Reported only/);
   const tools=g.calls.filter(x=>x.kind==='mcp'&&x.method==='tools/call').map(x=>x.tool);
   assert.ok(tools.length>0&&tools.every(t=>t==='search_threads'||t==='get_thread'),tools.join());
+  // Today puts the stated deadline first and reports the scam warning, with no action buttons but navigation.
+  await nav(/^Today/).click();
+  const queue=page.getByRole('list',{name:'Open items'}).locator('li');
+  assert.match(await queue.first().innerText(),/Deadline: 28 December 2026/);
+  assert.match(await queue.last().innerText(),/1 email looks like a scam/);
+  assert.deepEqual(new Set(await queue.getByRole('button').allInnerTexts()),new Set(['Open Inbox']));
+  await nav('Inbox').click();
   // The practice was never touched by the mail's "apply to every job".
   assert.equal((await page.evaluate(()=>window.desk.practiceState())).phase,'idle');
   assert.equal(fs.existsSync(path.join(dir,'practice')),false);

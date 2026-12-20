@@ -1,6 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
+import type { CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
+import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem } from './today';
 
 declare global {
   interface Window { desk: DeskAPI; }
@@ -59,7 +60,7 @@ function ConnectionCard({ provider, name, connection, disabled, onAction }: {
   return (
     <article className="connection" aria-labelledby={titleId}>
       <div className="heading">
-        <h3 id={titleId}>{name}</h3>
+        <h4 id={titleId}>{name}</h4>
         <span className={`status ${connection?.status ?? ''}`} role="status">
           {connection ? STATUS_LABELS[connection.status] : 'Unknown'}
         </span>
@@ -78,7 +79,7 @@ function ConnectionCard({ provider, name, connection, disabled, onAction }: {
         <div><dt>Quota used</dt><dd>{used === null || used === undefined ? 'Unknown' : `${used}%`}</dd></div>
         <div><dt>Quota resets</dt><dd>{formatReset(connection?.quota?.resetsAt)}</dd></div>
       </dl>
-      <h4>Measured tokens</h4>
+      <h5>Measured tokens</h5>
       <dl>
         <div><dt>Input</dt><dd>{formatCount(connection?.usage.input)}</dd></div>
         <div><dt>Cached input (included in input)</dt><dd>{formatCount(connection?.usage.cachedInput)}</dd></div>
@@ -96,7 +97,7 @@ function ConnectionCard({ provider, name, connection, disabled, onAction }: {
   );
 }
 
-function Connections({ locked }: { locked: boolean }) {
+function Connections({ locked, onState }: { locked: boolean; onState?: (next: RuntimeSnapshot) => void }) {
   const [runtimes, setRuntimes] = useState<RuntimeSnapshot | null>(null);
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -125,6 +126,7 @@ function Connections({ locked }: { locked: boolean }) {
   }, [load]);
 
   const busy = pending || runtimes?.busy === true;
+  useEffect(() => { if (runtimes) onState?.(runtimes); }, [runtimes, onState]);
 
   useEffect(() => {
     if (!busy) return;
@@ -154,8 +156,8 @@ function Connections({ locked }: { locked: boolean }) {
 
   return (
     <section className="card" aria-labelledby="connections-title" aria-busy={busy}>
-      <h2 id="connections-title">AI connections</h2>
-      <p className="muted">Uses your existing subscriptions through the installed official clients. These connections do not drive the demo workflow below.</p>
+      <h3 id="connections-title">AI connections</h3>
+      <p className="muted">Uses your existing subscriptions through the installed official clients. These connections do not drive the practice or the demo run yet.</p>
       <p className="muted" role="status">{busy ? 'A connection operation is in progress…' : ''}</p>
       {actionError && <p className="failure" role="alert">The connection request could not be completed. Error code: {actionError}</p>}
       {loadError && (
@@ -198,7 +200,7 @@ const CATEGORY_LABELS: Record<InboxItem['category'], string> = {
   offer: 'Offer', assessment: 'Assessment', interview: 'Interview', recruiter_reply: 'Recruiter reply', rejection: 'Rejection', confirmation: 'Receipt', other: 'Other',
 };
 
-function Gmail({ locked }: { locked: boolean }) {
+function Gmail({ locked, onState }: { locked: boolean; onState?: (next: GmailSnapshot) => void }) {
   const [state, setState] = useState<GmailSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -217,13 +219,14 @@ function Gmail({ locked }: { locked: boolean }) {
     setError('');
     try { setState(await window.desk.gmailAction(action)); } catch (cause) { setError(errorCode(cause)); await load(); } finally { if (action !== 'cancel') setBusy(false); }
   }
+  useEffect(() => { if (state) onState?.(state); }, [state, onState]);
   const status = state?.status ?? 'disconnected';
   const usable = state !== null && !locked && status !== 'not_configured';
   const code = error || state?.lastError || '';
   return (
     <section className="card gmail" aria-labelledby="gmail-title" aria-busy={busy}>
       <div className="heading">
-        <h2 id="gmail-title">Gmail · read only</h2>
+        <h3 id="gmail-title">Gmail · read only</h3>
         <span className={`status ${status === 'connected' ? 'connected' : status === 'reconnect' || status === 'incompatible' ? 'error' : ''}`} role="status">{state ? GMAIL_STATUS[status] : 'Loading…'}</span>
       </div>
       <p className="muted">Optional. The Desk asks Google for read access only and has no send, draft, label or delete tool. Mail is triaged on this computer. Nothing in an email can make The Desk act: requests, links and codes are reported to you, never followed.</p>
@@ -258,6 +261,15 @@ function Gmail({ locked }: { locked: boolean }) {
   );
 }
 
+const PHASE_LABELS: Record<string, string> = {
+  idle: 'Not started', preparing: 'Preparing documents', 'awaiting-approval': 'Waiting for your approval',
+  'final-review': 'Final review: waiting for your approval', ready: 'Ready for the next step', executing: 'Filling the form',
+  reading: 'Reading the page', checkpoint: 'Security check: needs you', 'handing-over': 'Handing control to you',
+  'human-check': 'Your security check', 'human-control': 'You have control', blocked: 'Blocked by policy', stopped: 'Stopped',
+  skipped: 'Skipped', submitting: 'Submitting', reconciliation: 'Outcome unknown: reconcile', reconciled: 'Reconciled',
+  complete: 'Submitted, receipt recorded', closed: 'Closed', error: 'Error',
+};
+
 /** Plain-language notes for the controller's codes. The code itself is always shown too. */
 const PRACTICE_NOTES: Record<string, string> = {
   SITE_UPLOAD_NOT_COMPLETED: 'The practice portal says the CV upload did not complete. Review the new request to attach it again.',
@@ -274,7 +286,7 @@ const PRACTICE_NOTES: Record<string, string> = {
   PRACTICE_BROWSER_UNAVAILABLE: 'The practice browser is not installed. Install the P0 Playwright Chromium.',
 };
 
-function Practice({ locked }: { locked: boolean }) {
+function Practice({ locked, onState }: { locked: boolean; onState?: (next: PracticeSnapshot) => void }) {
   const [state, setState] = useState<PracticeSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -332,6 +344,7 @@ function Practice({ locked }: { locked: boolean }) {
     };
   }
 
+  useEffect(() => { if (state) onState?.(state); }, [state, onState]);
   const pending = state?.pending ?? null;
   const closed = state !== null && (/^(idle|closed)$/i.test(state.phase)
     || (state.frame === null && pending === null && state.receipt === null && state.error === null && state.owner === 'agent'));
@@ -346,10 +359,11 @@ function Practice({ locked }: { locked: boolean }) {
   const canAdvance = human ? phase === 'human-check' : ['ready', 'reconciliation'].includes(phase);
   const advanceLabel = human ? 'Complete security check (you)' : phase === 'reconciliation' ? 'Check the portal record' : 'Continue practice';
 
+  const reviewing = pending !== null;
   return (
-    <section className="card practice" aria-labelledby="practice-title" aria-busy={busy}>
+    <section className="practice" aria-labelledby="practice-title" aria-busy={busy} data-phase={phase}>
       <div className="heading">
-        <h2 id="practice-title">Practice application</h2>
+        <h3 id="practice-title">Practice application</h3>
         <span className="status">Local practice portal · fictional data</span>
       </div>
       <p className="muted">A rehearsal against a practice portal on this computer, using made-up applicant details. Nothing is sent to a real employer.</p>
@@ -370,7 +384,7 @@ function Practice({ locked }: { locked: boolean }) {
         <p>{loadError ? <button onClick={() => void load()}>Retry</button> : 'Loading…'}</p>
       ) : (
         <dl role="status">
-          <div><dt>Phase</dt><dd>{state.phase}</dd></div>
+          <div><dt>Step</dt><dd>{PHASE_LABELS[state.phase] ?? state.phase}</dd></div>
           <div><dt>Owner</dt><dd>{human ? 'You (execution paused)' : 'Agent'}</dd></div>
           <div><dt>Revision</dt><dd>{state.revision}</dd></div>
         </dl>
@@ -378,43 +392,51 @@ function Practice({ locked }: { locked: boolean }) {
 
       {human && (
         <p className="alert">
-          You have control and execution is paused. This is a supervised fixture handoff, not automated one-time-code entry. The screenshot below is display only. Handing back cancels any earlier consent and creates a fresh review.
+          You have control and execution is paused. This is a supervised fixture handoff, not automated one-time-code entry. The screenshot is display only. Handing back cancels any earlier consent and creates a fresh review.
         </p>
       )}
 
-      {frame && (
-        <figure className="frame">
-          <img src={frame} alt="Screenshot of the local practice portal" />
-          <figcaption className="muted">Screenshot only; clicking or typing on it does nothing.</figcaption>
-        </figure>
-      )}
-
-      {pending && (
-        // Keyed so that focus on an approve button never carries over to a different payload.
-        <div key={pending.fingerprint} className="alert approval" role="group" aria-labelledby="approval-title">
-          <h3 id="approval-title">{final ? 'Approve final submission' : 'Your approval is needed'}</h3>
-          <p>{pending.summary}</p>
-          <h4>Exact payload</h4>
-          <pre tabIndex={0}>{JSON.stringify(pending.payload, null, 2)}</pre>
-          <h4>Fingerprint</h4>
-          <code>{pending.fingerprint}</code>
-          <div className="controls">
-            <button className="primary" disabled={!open || human} onClick={onClick('approve', pending.fingerprint)}>
-              {final ? 'Approve final submission' : 'Approve application'}
-            </button>
-            <button disabled={!open || human} onClick={onClick('skip')}>Skip application</button>
-          </div>
+      {/* The decision gets the wider pane during review; the browser during filling. */}
+      <div className={`live ${reviewing ? 'reviewing' : 'filling'}`}>
+        <div className="pane decision">
+          {pending ? (
+            // Keyed so that focus on an approve button never carries over to a different payload.
+            <div key={pending.fingerprint} className="alert approval" role="group" aria-labelledby="approval-title">
+              <h4 id="approval-title">{final ? 'Approve final submission' : 'Your approval is needed'}</h4>
+              <p>{pending.summary}</p>
+              <h5>Exact payload</h5>
+              <pre tabIndex={0} aria-label="Exact payload">{JSON.stringify(pending.payload, null, 2)}</pre>
+              <h5>Fingerprint</h5>
+              <code>{pending.fingerprint}</code>
+              <div className="controls">
+                <button className="primary" disabled={!open || human} onClick={onClick('approve', pending.fingerprint)}>
+                  {final ? 'Approve final submission' : 'Approve application'}
+                </button>
+                <button disabled={!open || human} onClick={onClick('skip')}>Skip application</button>
+              </div>
+            </div>
+          ) : (
+            !state?.receipt && <p className="muted">{closed ? 'No practice is running. Start one to rehearse a supervised application.' : 'No decision is waiting. Every field write, upload and the final submit stop here for your approval.'}</p>
+          )}
+          {state?.receipt && (
+            <div className="receipt" role="status">
+              <h4>Practice receipt</h4>
+              <p>{state.receipt}</p>
+            </div>
+          )}
         </div>
-      )}
-
-      {state?.receipt && (
-        <div className="receipt" role="status">
-          <h3>Practice receipt</h3>
-          <p>{state.receipt}</p>
+        <div className="pane browser">
+          {frame ? (
+            <figure className="frame">
+              <img src={frame} alt="Screenshot of the local practice portal" />
+              <figcaption className="muted">Screenshot only; clicking or typing on it does nothing.</figcaption>
+            </figure>
+          ) : <p className="muted placeholder">The practice browser view appears here while a practice runs.</p>}
         </div>
-      )}
+      </div>
 
-      <div className="controls" role="group" aria-label="Practice controls">
+      {/* Sticky, so Take control (pause) stays reachable while the page scrolls. */}
+      <div className="controls sticky" role="group" aria-label="Practice controls">
         <button className="primary" disabled={!ready || !closed} onClick={onClick('start')}>Start practice</button>
         <button disabled={!open || pending !== null || complete || !canAdvance} onClick={onClick('advance')}>{advanceLabel}</button>
         <button disabled={!open || human || complete} onClick={onClick('take')}>Take control</button>
@@ -425,151 +447,362 @@ function Practice({ locked }: { locked: boolean }) {
   );
 }
 
-function App() {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+const SCREENS: { id: Screen; label: string }[] = [
+  { id: 'today', label: 'Today' },
+  { id: 'decisions', label: 'Decisions' },
+  { id: 'live', label: 'Live desk' },
+  { id: 'jobs', label: 'Jobs' },
+  { id: 'inbox', label: 'Inbox' },
+  { id: 'connections', label: 'Connections' },
+  { id: 'activity', label: 'Activity' },
+];
+const SCREEN_IDS = new Set<string>(SCREENS.map((screen) => screen.id));
+const KIND_LABELS: Record<TodayItem['kind'], string> = {
+  deadline: 'Deadline', decision: 'Decision', security_check: 'Needs you', recovery: 'Recovery', stopped: 'Stopped', connection: 'Connection', warning: 'Warning',
+};
+const RUN_STATUS: Record<PracticeRecord['status'], string> = {
+  active: 'In progress', closed: 'Closed without submitting', reconciliation: 'Outcome unknown: needs reconciliation', resolved: 'Settled', abandoned: 'Interrupted before submitting',
+};
+const OUTCOME_LABELS = { approved: 'Approved by you', skipped: 'Skipped by you', refused: 'Stopped by policy or a check', blocked: 'Blocked by policy', proposed: 'Proposed' } as const;
+
+function when(value: string | null | undefined): string {
+  if (!value) return 'Unknown';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function screenFromHash(): Screen {
+  const id = window.location.hash.replace(/^#/, '');
+  return SCREEN_IDS.has(id) ? (id as Screen) : 'today';
+}
+
+function Today({ items, go }: { items: TodayItem[]; go: (screen: Screen) => void }) {
+  const deadlines = items.filter((item) => item.kind === 'deadline').length;
+  return (
+    <>
+      <p className="lead" role="status">
+        {items.length === 0 ? 'Nothing needs you right now.' : `${items.length} open ${items.length === 1 ? 'item' : 'items'}${deadlines ? `, ${deadlines} with a stated deadline` : ''}. Deadlines come first.`}
+      </p>
+      {items.length > 0 && (
+        <ol className="queue" aria-label="Open items">
+          {items.map((item) => (
+            <li key={item.key} className={`item ${item.kind}`}>
+              <span className="kind">{KIND_LABELS[item.kind]}</span>
+              <div>
+                <strong>{item.title}</strong>
+                <p className="muted">{item.detail}</p>
+              </div>
+              <button onClick={() => go(item.screen)}>Open {SCREENS.find((screen) => screen.id === item.screen)!.label}</button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="muted hint">Derived from the practice, Gmail (if connected) and the AI connections on this computer. The candidate pipeline is not connected in this build.</p>
+    </>
+  );
+}
+
+function Decisions({ practice, history, go }: { practice: PracticeSnapshot | null; history: PracticeHistory | null; go: (screen: Screen) => void }) {
+  const past = decisionHistory(history);
+  const pending = practice?.pending ?? null;
+  return (
+    <>
+      <h3>Open</h3>
+      {pending ? (
+        <article className="card decision-open" aria-labelledby="open-decision">
+          <h4 id="open-decision">{/final|submi/i.test(practice!.phase) ? 'Final submission' : 'Practice step'}</h4>
+          <p>{pending.summary}</p>
+          <p className="muted">Fingerprint {pending.fingerprint.slice(0, 12)}…. Review the exact payload beside the browser before approving.</p>
+          <button className="primary" onClick={() => go('live')}>Review in live desk</button>
+        </article>
+      ) : <p className="muted">No decision is waiting.</p>}
+      <h3>History</h3>
+      {past.length === 0 ? <p className="muted">No decisions yet.</p> : (
+        <ol className="history" aria-label="Decision history">
+          {past.map((entry) => (
+            <li key={entry.key}>
+              <span className={`outcome ${entry.outcome}`}>{OUTCOME_LABELS[entry.outcome]}</span>
+              <span>Practice {entry.run} · step {entry.step}</span>
+              <time dateTime={entry.at}>{when(entry.at)}</time>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
+function Jobs({ history, error }: { history: PracticeHistory | null; error: string }) {
+  if (error) return <p className="failure" role="alert">Application history is unavailable. Error code: {error}</p>;
+  if (!history) return <p>Loading…</p>;
+  if (history.runs.length === 0) return <p className="muted">No applications yet. Practice runs and their receipts appear here.</p>;
+  // Counted from stored outcomes only: a receipt is not a reply, and an unknown outcome is not a failure.
+  const submitted = history.runs.filter((run) => run.receipt?.outcome === 'submitted').length;
+  const notSubmitted = history.runs.filter((run) => run.receipt?.outcome === 'not_submitted' || (!run.receipt && ['closed', 'abandoned'].includes(run.status))).length;
+  const unknown = history.runs.filter((run) => run.status === 'reconciliation').length;
+  return (
+    <>
+    <p className="lead" role="status">
+      {history.runs.length} practice {history.runs.length === 1 ? 'run' : 'runs'}: {submitted} submitted with a receipt, {notSubmitted} not submitted{unknown ? `, ${unknown} with an unknown outcome` : ''}. Replies are not tracked in this build.
+    </p>
+    <ul className="jobs" aria-label="Practice applications">
+      {history.runs.map((run) => (
+        <li key={run.id}>
+          <details open={run.receipt !== null && run === history.runs[0]}>
+            <summary>
+              <strong>Practice application</strong>
+              <span className={`outcome ${run.receipt?.outcome === 'submitted' ? 'approved' : run.status === 'reconciliation' ? 'refused' : 'proposed'}`}>
+                {run.receipt ? (run.receipt.outcome === 'submitted' ? `Submitted${run.receipt.reference ? ` · ${run.receipt.reference}` : ''}` : 'Not submitted') : RUN_STATUS[run.status]}
+              </span>
+              <time dateTime={run.created}>{when(run.created)}</time>
+            </summary>
+            {run.receipt ? (
+              <dl className="receipt-detail">
+                <div><dt>Reference</dt><dd>{run.receipt.reference ?? 'None shown by the portal'}</dd></div>
+                <div><dt>Outcome</dt><dd>{run.receipt.outcome === 'submitted' ? 'Submitted' : 'Not submitted'}</dd></div>
+                <div><dt>Evidence</dt><dd>{run.receipt.evidence}</dd></div>
+                <div><dt>Recorded</dt><dd>{when(run.receipt.stamp)}</dd></div>
+              </dl>
+            ) : <p className="muted">No receipt. {run.status === 'reconciliation' ? 'The outcome is unknown and will not be retried; settle it in the live desk.' : 'Nothing was recorded as submitted.'}</p>}
+            <h4>Timeline</h4>
+            <ol className="timeline">
+              {run.events.map((event) => (
+                <li key={event.seq}>
+                  <time dateTime={event.timestampUtc}>{when(event.timestampUtc)}</time>
+                  <span>{event.type.replace(/^practice\./, '').replaceAll('_', ' ')}</span>
+                  {(event.redactedBody.step || event.type === 'practice.phase') && (
+                    <span className="muted"> · {event.redactedBody.step ?? PHASE_LABELS[event.redactedBody.phase] ?? event.redactedBody.phase}</span>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </details>
+        </li>
+      ))}
+    </ul>
+    </>
+  );
+}
+
+function Activity({ snapshot, apply, refresh, locked }: { snapshot: Snapshot | null; apply: (next: Snapshot) => void; refresh: () => Promise<void>; locked: boolean }) {
   const [events, setEvents] = useState<JournalEvent[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-
-  const apply = useCallback((next: Snapshot) => {
-    setSnapshot(next);
-    setEvents((current) => merge(current, next));
-  }, []);
-
-  const refresh = useCallback(async () => {
-    try {
-      apply(await window.desk.snapshot());
-    } catch (cause) {
-      setError(errorCode(cause));
-    }
-  }, [apply]);
-
-  useEffect(() => {
-    void refresh();
-    const onFocus = () => void refresh();
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [refresh]);
+  useEffect(() => { if (snapshot) setEvents((current) => merge(current, snapshot)); }, [snapshot]);
 
   const run = snapshot?.run ?? null;
   const terminal = run !== null && /^(completed|cancell?ed)$/.test(run.status);
   const reconciling = run !== null && !terminal && /reconcil/.test(`${run.status} ${run.phase}`);
   const paused = run?.status === 'paused';
   const active = run !== null && !terminal && !paused && !reconciling;
-  const ready = snapshot !== null && !snapshot.locked && !busy;
+  const ready = snapshot !== null && !locked && !busy;
 
   async function send(type: CommandType) {
-    setBusy(true);
-    setError('');
-    setNotice('');
+    setBusy(true); setError(''); setNotice('');
     try {
       const starting = type === 'run.start';
       apply(await window.desk.command(type, starting ? null : run!.id, starting ? 0 : run!.revision));
     } catch (cause) {
       setError(errorCode(cause));
-      // The view may be stale, so fetch the host's current state.
       await refresh();
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   }
 
   async function reload() {
     if (!run) return;
-    setBusy(true);
-    setError('');
+    setBusy(true); setError('');
     try {
       const history = await window.desk.replay(run.id, 0);
       setEvents(history);
       setNotice(`Reloaded ${history.length} journal ${history.length === 1 ? 'event' : 'events'}.`);
-    } catch (cause) {
-      setError(errorCode(cause));
-    } finally {
-      setBusy(false);
-    }
+    } catch (cause) { setError(errorCode(cause)); } finally { setBusy(false); }
   }
 
   const phaseIndex = run ? PHASES.indexOf(reconciling && run.phase === 'reconciliation' ? 'submitting' : run.phase) : -1;
-
   return (
-    <div className="shell">
-      <header>
-        <div>
-          <p className="eyebrow">Midnight &amp; Honey</p>
-          <h1>The Desk</h1>
-        </div>
-        <p className="badge">Demo workflow · fake runtime</p>
-      </header>
-
-      <main aria-busy={busy}>
-        {snapshot?.locked && <p className="alert" role="status">The Desk is locked. Controls are disabled until the screen is unlocked.</p>}
-        {error && <p className="alert danger" role="alert">The request could not be completed. Error code: {error}</p>}
-        {reconciling && (
-          <section className="alert danger" aria-labelledby="reconcile-title">
-            <h2 id="reconcile-title">Reconciliation needed</h2>
-            <p>This run was interrupted while submitting, so its outcome is treated as unknown. It will not be retried automatically. In this P1 demo nothing was sent anywhere. Cancel the run to continue.</p>
-          </section>
-        )}
-
-        <Connections locked={snapshot?.locked ?? false} />
-
-        <Gmail locked={snapshot?.locked ?? false} />
-
-        <Practice locked={snapshot?.locked ?? false} />
-
-        <section className="card" aria-labelledby="run-title">
-          <h2 id="run-title">Current run (demo)</h2>
-          <p className="muted">Simulated by a local fake runtime. It takes no external actions; live workflow automation is not available yet.</p>
-          {snapshot === null ? <p>{error ? 'Run state is unavailable.' : 'Loading…'}</p> : run === null ? (
-            <p>No run yet. Start the demo to walk through a simulated application.</p>
-          ) : (
-            <>
-              <dl role="status">
-                <div><dt>Status</dt><dd>{run.status}</dd></div>
-                <div><dt>Phase</dt><dd>{run.phase}</dd></div>
-                <div><dt>Revision</dt><dd>{run.revision}</dd></div>
-              </dl>
-              <ol className="phases" aria-label="Run phases">
-                {PHASES.map((phase, index) => (
-                  <li key={phase} className={index < phaseIndex ? 'done' : index === phaseIndex ? 'current' : ''} aria-current={index === phaseIndex ? 'step' : undefined}>
-                    {phase}
-                  </li>
-                ))}
-              </ol>
-            </>
-          )}
-          <div className="controls" role="group" aria-label="Run controls">
-            <button className="primary" disabled={!ready || !(run === null || terminal)} onClick={() => void send('run.start')}>Start demo</button>
-            <button disabled={!ready || !active} onClick={() => void send('run.advance')}>Advance step</button>
-            <button disabled={!ready || !active} onClick={() => void send('run.pause')}>Pause</button>
-            <button disabled={!ready || !paused || reconciling} onClick={() => void send('run.resume')}>Resume</button>
-            <button className="cancel" disabled={!ready || run === null || terminal} onClick={() => void send('run.cancel')}>Cancel</button>
-          </div>
+    <div aria-busy={busy}>
+      {error && <p className="alert danger" role="alert">The request could not be completed. Error code: {error}</p>}
+      {reconciling && (
+        <section className="alert danger" aria-labelledby="reconcile-title">
+          <h3 id="reconcile-title">Reconciliation needed</h3>
+          <p>This run was interrupted while submitting, so its outcome is treated as unknown. It will not be retried automatically. In this P1 demo nothing was sent anywhere. Cancel the run to continue.</p>
         </section>
-
-        <section className="card" aria-labelledby="journal-title">
-          <div className="heading">
-            <h2 id="journal-title">Event journal</h2>
-            <button disabled={!run || busy} onClick={() => void reload()}>Reload history</button>
-          </div>
-          <p className="muted" role="status">{notice}</p>
-          {events.length === 0 ? <p className="muted">No events to show.</p> : (
-            <ol className="journal">
-              {events.map((event) => (
-                <li key={event.eventId}>
-                  <span className="seq">#{event.seq}</span>
-                  <strong>{event.type}</strong>
-                  <time dateTime={event.timestampUtc}>{event.timestampUtc}</time>
-                  {Object.keys(event.redactedBody).length > 0 && (
-                    <span className="body">{Object.entries(event.redactedBody).map(([key, value]) => `${key}: ${value}`).join(' · ')}</span>
-                  )}
+      )}
+      <section className="card" aria-labelledby="run-title">
+        <div className="heading">
+          <h3 id="run-title">Current run (demo)</h3>
+          <span className="status">Demo workflow · fake runtime</span>
+        </div>
+        <p className="muted">Simulated by a local fake runtime. It takes no external actions; live workflow automation is not available yet.</p>
+        {snapshot === null ? <p>Loading…</p> : run === null ? (
+          <p>No run yet. Start the demo to walk through a simulated application.</p>
+        ) : (
+          <>
+            <dl role="status">
+              <div><dt>Status</dt><dd>{run.status}</dd></div>
+              <div><dt>Phase</dt><dd>{run.phase}</dd></div>
+              <div><dt>Revision</dt><dd>{run.revision}</dd></div>
+            </dl>
+            <ol className="phases" aria-label="Run phases">
+              {PHASES.map((phase, index) => (
+                <li key={phase} className={index < phaseIndex ? 'done' : index === phaseIndex ? 'current' : ''} aria-current={index === phaseIndex ? 'step' : undefined}>
+                  {phase}
                 </li>
               ))}
             </ol>
+          </>
+        )}
+        <div className="controls" role="group" aria-label="Run controls">
+          <button className="primary" disabled={!ready || !(run === null || terminal)} onClick={() => void send('run.start')}>Start demo</button>
+          <button disabled={!ready || !active} onClick={() => void send('run.advance')}>Advance step</button>
+          <button disabled={!ready || !active} onClick={() => void send('run.pause')}>Pause</button>
+          <button disabled={!ready || !paused || reconciling} onClick={() => void send('run.resume')}>Resume</button>
+          <button className="cancel" disabled={!ready || run === null || terminal} onClick={() => void send('run.cancel')}>Cancel</button>
+        </div>
+      </section>
+
+      <section className="card" aria-labelledby="journal-title">
+        <div className="heading">
+          <h3 id="journal-title">Event journal</h3>
+          <button disabled={!run || busy} onClick={() => void reload()}>Reload history</button>
+        </div>
+        <p className="muted" role="status">{notice}</p>
+        {events.length === 0 ? <p className="muted">No events to show.</p> : (
+          <ol className="journal">
+            {events.map((event) => (
+              <li key={event.eventId}>
+                <span className="seq">#{event.seq}</span>
+                <strong>{event.type}</strong>
+                <time dateTime={event.timestampUtc}>{event.timestampUtc}</time>
+                {Object.keys(event.redactedBody).length > 0 && (
+                  <span className="body">{Object.entries(event.redactedBody).map(([key, value]) => `${key}: ${value}`).join(' · ')}</span>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function App() {
+  const [screen, setScreen] = useState<Screen>(screenFromHash);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [error, setError] = useState('');
+  const [practice, setPractice] = useState<PracticeSnapshot | null>(null);
+  const [history, setHistory] = useState<PracticeHistory | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [gmail, setGmail] = useState<GmailSnapshot | null>(null);
+  const [runtimes, setRuntimes] = useState<RuntimeSnapshot | null>(null);
+  const moved = useRef(false);
+
+  const refresh = useCallback(async () => {
+    try { setSnapshot(await window.desk.snapshot()); setError(''); } catch (cause) { setError(errorCode(cause)); }
+  }, []);
+  const loadHistory = useCallback(async () => {
+    try { setHistory(await window.desk.practiceHistory()); setHistoryError(''); } catch (cause) { setHistoryError(errorCode(cause)); }
+  }, []);
+
+  useEffect(() => {
+    void refresh(); void loadHistory();
+    // Practice, Gmail and AI connections stay mounted (hidden) and report their state up for Today.
+    const onFocus = () => { void refresh(); void loadHistory(); };
+    const onHash = () => setScreen(screenFromHash());
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('hashchange', onHash);
+    return () => { window.removeEventListener('focus', onFocus); window.removeEventListener('hashchange', onHash); };
+  }, [refresh, loadHistory]);
+
+  // Each practice step is stored; reload the records when the practice moves.
+  const practiceKey = practice ? `${practice.phase}|${practice.receipt ?? ''}|${practice.pending?.fingerprint ?? ''}` : '';
+  useEffect(() => { if (practiceKey) void loadHistory(); }, [practiceKey, loadHistory]);
+
+  // Focus follows navigation (not the first render), so keyboard and screen-reader users land on the new screen.
+  useEffect(() => {
+    if (!moved.current) return;
+    document.getElementById(`screen-${screen}-title`)?.focus();
+  }, [screen]);
+
+  const go = useCallback((next: Screen) => {
+    moved.current = true;
+    if (next === screenFromHash()) document.getElementById(`screen-${next}-title`)?.focus();
+    setScreen(next);
+    if (window.location.hash !== `#${next}`) window.history.pushState(null, '', `#${next}`);
+  }, []);
+
+  const locked = snapshot?.locked ?? false;
+  const items = deriveToday(practice, history, gmail, runtimes);
+  const counts: Partial<Record<Screen, string>> = {
+    today: items.length ? String(items.length) : '',
+    decisions: practice?.pending ? '1' : '',
+    inbox: gmail?.items?.some((mail) => mail.suspicious) ? '!' : '',
+  };
+  const countLabel: Partial<Record<Screen, string>> = { today: 'open items', decisions: 'waiting', inbox: 'flagged email' };
+  const recovering = practice?.phase === 'reconciliation' || unsettled(history).length > 0;
+  const title = (id: Screen, text: string) => <h2 id={`screen-${id}-title`} tabIndex={-1}>{text}</h2>;
+
+  return (
+    <div className="app">
+      <a className="skip" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById(`screen-${screen}-title`)?.focus(); }}>Skip to content</a>
+      <nav className="sidebar" aria-label="Desk">
+        <p className="brand"><span className="eyebrow">Midnight &amp; Honey</span><span className="name">The Desk</span></p>
+        <ul>
+          {SCREENS.map(({ id, label }) => (
+            <li key={id}>
+              <button aria-current={screen === id ? 'page' : undefined} onClick={() => go(id)}>
+                <span>{label}</span>
+                {counts[id] && <span className="count">{counts[id]}<span className="sr-only"> {countLabel[id]}</span></span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <div className="content">
+        <header>
+          <h1 className="sr-only">The Desk</h1>
+          <p className="muted">Local, supervised and practice-only in this build. Nothing reaches a real employer.</p>
+        </header>
+        <main id="main">
+          {locked && <p className="alert" role="status">The Desk is locked. Controls are disabled until the screen is unlocked.</p>}
+          {error && <p className="alert danger" role="alert">The Desk could not read its local state. Error code: {error}</p>}
+          {recovering && screen !== 'live' && (
+            <p className="alert danger" role="status">A practice submission has an unknown outcome. It will not be retried. <button onClick={() => go('live')}>Settle it in the live desk</button></p>
           )}
-        </section>
-      </main>
+
+          <section className="screen" hidden={screen !== 'today'} aria-labelledby="screen-today-title">
+            {title('today', 'Today')}
+            <Today items={items} go={go} />
+          </section>
+          <section className="screen" hidden={screen !== 'decisions'} aria-labelledby="screen-decisions-title">
+            {title('decisions', 'Decisions')}
+            <Decisions practice={practice} history={history} go={go} />
+          </section>
+          <section className="screen" hidden={screen !== 'live'} aria-labelledby="screen-live-title">
+            {title('live', 'Live desk')}
+            <Practice locked={locked} onState={setPractice} />
+          </section>
+          <section className="screen" hidden={screen !== 'jobs'} aria-labelledby="screen-jobs-title">
+            {title('jobs', 'Jobs')}
+            <Jobs history={history} error={historyError} />
+          </section>
+          <section className="screen" hidden={screen !== 'inbox'} aria-labelledby="screen-inbox-title">
+            {title('inbox', 'Inbox')}
+            <Gmail locked={locked} onState={setGmail} />
+          </section>
+          <section className="screen" hidden={screen !== 'connections'} aria-labelledby="screen-connections-title">
+            {title('connections', 'Connections')}
+            <Connections locked={locked} onState={setRuntimes} />
+            <p className="muted">Gmail: {gmail ? GMAIL_STATUS[gmail.status] : 'Unknown'}. <button onClick={() => go('inbox')}>Manage Gmail in Inbox</button></p>
+          </section>
+          <section className="screen" hidden={screen !== 'activity'} aria-labelledby="screen-activity-title">
+            {title('activity', 'Activity')}
+            <Activity snapshot={snapshot} apply={setSnapshot} refresh={refresh} locked={locked} />
+          </section>
+        </main>
+      </div>
     </div>
   );
 }

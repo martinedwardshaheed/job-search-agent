@@ -9,6 +9,7 @@ const desk: DeskAPI = {
   runtime: (action, provider) => ipcRenderer.invoke('desk:runtime', action, provider),
   gmail: () => ipcRenderer.invoke('desk:gmail'),
   gmailAction: (action) => ipcRenderer.invoke('desk:gmailAction', action),
+  practiceHistory: () => ipcRenderer.invoke('desk:practiceHistory'),
   practiceState: () => ipcRenderer.invoke('desk:practiceState'),
   practice: (action, revision, fingerprint) => (fingerprint === undefined
     ? ipcRenderer.invoke('desk:practice', action, revision)

@@ -15,6 +15,8 @@ const FINGERPRINT = /^[0-9a-f]{64}$/i;
 const GMAIL_ACTIONS: ReadonlySet<string> = new Set<GmailAction>(['connect', 'cancel', 'read', 'disconnect', 'revoke']);
 const indexPath = join(__dirname, 'index.html');
 const indexUrl = pathToFileURL(indexPath).href;
+/** The index page, optionally on one of its own screens (#today, #live...): same document, no navigation. */
+const isIndex = (url: string) => url === indexUrl || (url.startsWith(`${indexUrl}#`) && /^#[a-z]{1,20}$/.test(url.slice(indexUrl.length)));
 
 let window: BrowserWindow | null = null;
 let host: Host | null = null;
@@ -48,7 +50,7 @@ function handle(channel: string, action: (host: Host, args: unknown[]) => unknow
   ipcMain.handle(channel, async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     const contents = window?.webContents;
     const frame = event.senderFrame;
-    if (!contents || event.sender !== contents || !frame || frame !== contents.mainFrame || frame.url !== indexUrl) {
+    if (!contents || event.sender !== contents || !frame || frame !== contents.mainFrame || !isIndex(frame.url)) {
       throw new Error('DESK:FORBIDDEN');
     }
     if (!host) throw new Error('DESK:HOST_UNAVAILABLE');
@@ -91,6 +93,7 @@ function registerIpc(): void {
     if (args.length !== 1 || typeof action !== 'string' || !GMAIL_ACTIONS.has(action)) invalid();
     return desk.gmailAction(action as GmailAction);
   });
+  handle('desk:practiceHistory', (desk, args) => (args.length === 0 ? desk.practiceHistory() : invalid()));
   handle('desk:practiceState', (desk, args) => (args.length === 0 ? desk.practiceState() : invalid()));
   handle('desk:practice', (desk, args) => {
     const [action, revision, fingerprint] = args;

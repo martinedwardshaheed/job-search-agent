@@ -5,6 +5,7 @@ export interface Snapshot {schemaVersion:1; run:Run|null; events:JournalEvent[];
 export interface DeskAPI {
  snapshot():Promise<Snapshot>;
  practiceState():Promise<PracticeSnapshot>;
+ practiceHistory():Promise<PracticeHistory>;
  practice(action:PracticeAction,revision:number,fingerprint?:string):Promise<PracticeSnapshot>;
  runtimes():Promise<RuntimeSnapshot>;
  runtime(action:RuntimeAction,provider:Provider):Promise<RuntimeSnapshot>;
@@ -47,3 +48,12 @@ export interface GmailSnapshot {
  busy:boolean; lastError:string|null;
  items:InboxItem[]|null; readAt:string|null;
 }
+
+/** Practice runs kept in the local store, newest first. No workspace paths. */
+export interface PracticeEvent {seq:number; timestampUtc:string; type:string; redactedBody:Record<string,string>;}
+export interface PracticeRecord {
+ id:string; status:'active'|'closed'|'reconciliation'|'resolved'|'abandoned'; phase:string; created:string; updated:string;
+ receipt:{reference:string|null; outcome:'submitted'|'not_submitted'; evidence:string; stamp:string}|null;
+ events:PracticeEvent[];
+}
+export interface PracticeHistory {runs:PracticeRecord[];}
