@@ -2,10 +2,12 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, type IpcMai
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CommandType } from './contracts';
+import type { CommandType, Provider, RuntimeAction } from './contracts';
 import { Host } from './host';
 
 const COMMANDS: ReadonlySet<string> = new Set<CommandType>(['run.start', 'run.pause', 'run.resume', 'run.cancel', 'run.advance']);
+const RUNTIME_ACTIONS: ReadonlySet<string> = new Set<RuntimeAction>(['refresh', 'disconnect', 'check']);
+const PROVIDERS: ReadonlySet<string> = new Set<Provider>(['codex', 'claude']);
 const indexPath = join(__dirname, 'index.html');
 const indexUrl = pathToFileURL(indexPath).href;
 
@@ -38,7 +40,7 @@ function safeCode(error: unknown): string {
 }
 
 function handle(channel: string, action: (host: Host, args: unknown[]) => unknown): void {
-  ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+  ipcMain.handle(channel, async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     const contents = window?.webContents;
     const frame = event.senderFrame;
     if (!contents || event.sender !== contents || !frame || frame !== contents.mainFrame || frame.url !== indexUrl) {
@@ -46,7 +48,8 @@ function handle(channel: string, action: (host: Host, args: unknown[]) => unknow
     }
     if (!host) throw new Error('DESK:HOST_UNAVAILABLE');
     try {
-      return action(host, args);
+      // Awaited here so asynchronous rejections are sanitized too.
+      return await action(host, args);
     } catch (error) {
       throw new Error(`DESK:${safeCode(error)}`);
     }
@@ -70,6 +73,22 @@ function registerIpc(): void {
     if (args.length !== 2 || !isRunId(runId) || !isCount(after)) invalid();
     return desk.replay(runId, after);
   });
+  handle('desk:runtimes', (desk, args) => (args.length === 0 ? desk.runtimes() : invalid()));
+  handle('desk:runtime', (desk, args) => {
+    const [action, provider] = args;
+    if (args.length !== 2 || typeof action !== 'string' || !RUNTIME_ACTIONS.has(action)) invalid();
+    if (typeof provider !== 'string' || !PROVIDERS.has(provider)) invalid();
+    return desk.runtime(action as RuntimeAction, provider as Provider);
+  });
+}
+
+/** Never throws, so a failed cancel cannot stop the screen lock from being recorded. */
+function cancelRuntime(): void {
+  try {
+    host?.cancelRuntime();
+  } catch (error) {
+    console.error(`Desk runtime cancel failed: ${safeCode(error)}`);
+  }
 }
 
 function createWindow(): void {
@@ -95,7 +114,10 @@ function createWindow(): void {
   contents.on('will-frame-navigate', (event) => event.preventDefault());
   contents.on('will-redirect', (event) => event.preventDefault());
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  window.on('closed', () => { window = null; });
+  window.on('closed', () => {
+    window = null;
+    cancelRuntime();
+  });
   void window.loadFile(indexPath);
 }
 
@@ -126,7 +148,10 @@ if (!app.requestSingleInstanceLock()) {
 
     host = new Host(join(app.getPath('userData'), 'desk.sqlite3'));
     if (powerMonitor.getSystemIdleState(60) === 'locked') setLocked(true);
-    powerMonitor.on('lock-screen', () => setLocked(true));
+    powerMonitor.on('lock-screen', () => {
+      cancelRuntime();
+      setLocked(true);
+    });
     powerMonitor.on('unlock-screen', () => {
       // Unlocking never resumes a run. Reload so the view shows the current state.
       setLocked(false);

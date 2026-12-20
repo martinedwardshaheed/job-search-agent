@@ -13,12 +13,14 @@ def connect(path):
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     version=db.execute('PRAGMA user_version').fetchone()[0]
-    if version>1: raise ValueError('UNSUPPORTED_SCHEMA')
+    if version>2: raise ValueError('UNSUPPORTED_SCHEMA')
     with db:
         db.execute('CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS events(run_id TEXT NOT NULL REFERENCES runs(id), seq INTEGER NOT NULL, event_id TEXT UNIQUE NOT NULL, stamp TEXT NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(run_id,seq))')
         db.execute('CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, payload TEXT NOT NULL, outcome TEXT NOT NULL)')
-        db.execute('PRAGMA user_version=1')
+        db.execute('CREATE TABLE IF NOT EXISTS runtime_connections(provider TEXT PRIMARY KEY, state TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS runtime_usage(provider TEXT NOT NULL, request_id TEXT NOT NULL, input INTEGER, cached_input INTEGER, cache_write INTEGER, output INTEGER, PRIMARY KEY(provider,request_id))')
+        db.execute('PRAGMA user_version=2')
     return db
 
 def event(db, run, kind):

@@ -1,6 +1,6 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CommandType, DeskAPI, JournalEvent, Snapshot } from './contracts';
+import type { CommandType, DeskAPI, JournalEvent, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
 
 declare global {
   interface Window { desk: DeskAPI; }
@@ -19,6 +19,164 @@ function merge(current: JournalEvent[], next: Snapshot): JournalEvent[] {
     if (event.runId === runId) byId.set(event.eventId, event);
   }
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
+}
+
+const PROVIDERS: { id: Provider; name: string }[] = [
+  { id: 'codex', name: 'Codex' },
+  { id: 'claude', name: 'Claude Code' },
+];
+
+const STATUS_LABELS: Record<RuntimeConnection['status'], string> = {
+  connected: 'Connected',
+  disconnected: 'Disconnected',
+  limited: 'Usage limit reached',
+  unavailable: 'Unavailable',
+  error: 'Error',
+};
+
+/** Accepts epoch seconds or milliseconds. */
+function formatReset(value: number | null | undefined): string {
+  if (value === null || value === undefined) return 'Unknown';
+  const date = new Date(value < 1e12 ? value * 1000 : value);
+  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
+}
+
+function formatCount(value: number | null | undefined): string {
+  return value === null || value === undefined ? 'Unknown' : value.toLocaleString();
+}
+
+function ConnectionCard({ provider, name, connection, disabled, onAction }: {
+  provider: Provider;
+  name: string;
+  connection: RuntimeConnection | undefined;
+  disabled: boolean;
+  onAction: (action: RuntimeAction, provider: Provider) => void;
+}) {
+  const titleId = `${provider}-title`;
+  const hintId = `${provider}-check-hint`;
+  const used = connection?.quota?.usedPercent;
+  const lastError = connection?.lastError;
+  return (
+    <article className="connection" aria-labelledby={titleId}>
+      <div className="heading">
+        <h3 id={titleId}>{name}</h3>
+        <span className={`status ${connection?.status ?? ''}`} role="status">
+          {connection ? STATUS_LABELS[connection.status] : 'Unknown'}
+        </span>
+      </div>
+      {connection?.status === 'disconnected' && (
+        <p>Native sign-in required. Sign in with the installed official {name} client, then choose Check connection. The Desk does not sign you in.</p>
+      )}
+      {connection?.status === 'limited' && (
+        <p>Limit reset: {formatReset(connection.quota?.resetsAt)}. The Desk will not retry automatically.</p>
+      )}
+      {connection?.lastCheck === 'passed' && <p className="success" role="status">✓ Last subscription check passed.</p>}
+      {lastError && <p className="failure">Last error code: {/^[A-Za-z][A-Za-z0-9_]{0,48}$/.test(lastError) ? lastError : 'RUNTIME_ERROR'}</p>}
+
+      <dl>
+        <div><dt>Plan</dt><dd>{connection?.plan ?? 'Unknown'}</dd></div>
+        <div><dt>Quota used</dt><dd>{used === null || used === undefined ? 'Unknown' : `${used}%`}</dd></div>
+        <div><dt>Quota resets</dt><dd>{formatReset(connection?.quota?.resetsAt)}</dd></div>
+      </dl>
+      <h4>Measured tokens</h4>
+      <dl>
+        <div><dt>Input</dt><dd>{formatCount(connection?.usage.input)}</dd></div>
+        <div><dt>Cached input (included in input)</dt><dd>{formatCount(connection?.usage.cachedInput)}</dd></div>
+        <div><dt>Cache write</dt><dd>{formatCount(connection?.usage.cacheWrite)}</dd></div>
+        <div><dt>Output</dt><dd>{formatCount(connection?.usage.output)}</dd></div>
+      </dl>
+
+      <div className="controls" role="group" aria-label={`${name} connection controls`}>
+        <button aria-label={`Check connection: ${name}`} disabled={disabled} onClick={() => onAction('refresh', provider)}>Check connection</button>
+        <button aria-label={`Run subscription check: ${name}`} aria-describedby={hintId} disabled={disabled} onClick={() => onAction('check', provider)}>Run subscription check</button>
+        <button className="cancel" aria-label={`Disconnect: ${name}`} disabled={disabled} onClick={() => onAction('disconnect', provider)}>Disconnect</button>
+      </div>
+      <p id={hintId} className="muted hint">Running a subscription check consumes some of your {name} subscription allowance.</p>
+    </article>
+  );
+}
+
+function Connections({ locked }: { locked: boolean }) {
+  const [runtimes, setRuntimes] = useState<RuntimeSnapshot | null>(null);
+  const [pending, setPending] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  // Bumped when an action finishes, so that older poll replies are dropped.
+  const epoch = useRef(0);
+  const inFlight = useRef(false);
+
+  const load = useCallback(async () => {
+    const started = epoch.current;
+    try {
+      const next = await window.desk.runtimes();
+      if (started !== epoch.current) return;
+      setRuntimes(next);
+      setLoadError('');
+    } catch (cause) {
+      if (started === epoch.current) setLoadError(errorCode(cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [load]);
+
+  const busy = pending || runtimes?.busy === true;
+
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setInterval(() => void load(), 3000);
+    return () => window.clearInterval(timer);
+  }, [busy, load]);
+
+  async function act(action: RuntimeAction, provider: Provider) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    setActionError('');
+    try {
+      const next = await window.desk.runtime(action, provider);
+      epoch.current += 1;
+      setRuntimes(next);
+      setLoadError('');
+    } catch (cause) {
+      epoch.current += 1;
+      setActionError(errorCode(cause));
+      await load();
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="card" aria-labelledby="connections-title" aria-busy={busy}>
+      <h2 id="connections-title">AI connections</h2>
+      <p className="muted">Uses your existing subscriptions through the installed official clients. These connections do not drive the demo workflow below.</p>
+      <p className="muted" role="status">{busy ? 'A connection operation is in progress…' : ''}</p>
+      {actionError && <p className="failure" role="alert">The connection request could not be completed. Error code: {actionError}</p>}
+      {loadError && (
+        <p className="failure" role="alert">
+          {runtimes ? 'Connection details may be out of date; showing the last known state.' : 'Connection details are unavailable.'} Error code: {loadError}
+        </p>
+      )}
+      <div className="connections">
+        {PROVIDERS.map(({ id, name }) => (
+          <ConnectionCard
+            key={id}
+            provider={id}
+            name={name}
+            connection={runtimes?.connections.find((item) => item.provider === id)}
+            disabled={locked || busy || runtimes === null}
+            onAction={(action, provider) => void act(action, provider)}
+          />
+        ))}
+      </div>
+    </section>
+  );
 }
 
 function App() {
@@ -95,7 +253,7 @@ function App() {
           <p className="eyebrow">Midnight &amp; Honey</p>
           <h1>The Desk</h1>
         </div>
-        <p className="badge">Local fake runtime · no external actions</p>
+        <p className="badge">Demo workflow · fake runtime</p>
       </header>
 
       <main aria-busy={busy}>
@@ -108,8 +266,11 @@ function App() {
           </section>
         )}
 
+        <Connections locked={snapshot?.locked ?? false} />
+
         <section className="card" aria-labelledby="run-title">
-          <h2 id="run-title">Current run</h2>
+          <h2 id="run-title">Current run (demo)</h2>
+          <p className="muted">Simulated by a local fake runtime. It takes no external actions; live workflow automation is not available yet.</p>
           {snapshot === null ? <p>{error ? 'Run state is unavailable.' : 'Loading…'}</p> : run === null ? (
             <p>No run yet. Start the demo to walk through a simulated application.</p>
           ) : (

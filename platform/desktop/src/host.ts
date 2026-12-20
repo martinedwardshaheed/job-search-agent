@@ -1,18 +1,56 @@
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync, type ChildProcess} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {mkdirSync} from 'node:fs';
-import type {CommandType, Snapshot, JournalEvent} from './contracts';
+import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot} from './contracts';
 export class Host {
  private locked=false;
+ private runtimeChild:ChildProcess|null=null;
+ private runtimeGeneration=0;
+ private runtimeWorker=path.resolve(__dirname,'../../persistence/runtime_worker.py');
  private worker=path.resolve(__dirname,'../../persistence/journal.py');
  constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python'){
-  mkdirSync(path.dirname(databasePath),{recursive:true});this.call({op:'recover'});
+  mkdirSync(path.dirname(databasePath),{recursive:true});this.call({op:'recover'});this.runtimeSync({op:'restore'});
  }
  private call(request:unknown):any{
   const p=spawnSync(this.pythonExe,[this.worker,this.databasePath],{input:JSON.stringify(request),encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:1024*1024});
   let data;try{data=JSON.parse(p.stdout||'')}catch{throw Error('JOURNAL_UNAVAILABLE')}
   if(!data.ok)throw Error(data.error||'JOURNAL_ERROR');return data.result;
+ }
+ private runtimeSync(request:unknown):RuntimeSnapshot{
+  const p=spawnSync(this.pythonExe,[this.runtimeWorker,this.databasePath],{input:JSON.stringify(request),encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:1024*1024});
+  if(p.status!==0)throw Error('RUNTIME_UNAVAILABLE');
+  try{return {...JSON.parse(p.stdout),busy:this.runtimeChild!==null}}catch{throw Error('RUNTIME_UNAVAILABLE')}
+ }
+ runtimes():RuntimeSnapshot{return this.runtimeSync({op:'snapshot'})}
+ cancelRuntime():void{
+  this.runtimeGeneration++;
+  const child=this.runtimeChild;
+  if(child?.pid){
+   if(process.platform==='win32')spawnSync('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});
+   else {try{process.kill(-child.pid,'SIGTERM')}catch{child.kill()}}
+  }
+ }
+ async runtime(action:RuntimeAction,provider:Provider):Promise<RuntimeSnapshot>{
+  if(!['refresh','disconnect','check'].includes(action)||!['codex','claude'].includes(provider))throw Error('INVALID_REQUEST');
+  if(this.locked)throw Error('SESSION_LOCKED');
+  if(this.runtimeChild)throw Error('RUNTIME_BUSY');
+  const generation=this.runtimeGeneration;
+  return new Promise((resolve,reject)=>{
+   const child=spawn(this.pythonExe,[this.runtimeWorker,this.databasePath],{windowsHide:true,detached:process.platform!=='win32',stdio:['pipe','pipe','ignore']});
+   this.runtimeChild=child;let output='';let expired=false;
+   const timer=setTimeout(()=>{expired=true;this.cancelRuntime()},120000);
+   child.stdout.on('data',b=>{output+=b.toString();if(output.length>1024*1024)this.cancelRuntime()});
+   child.on('error',()=>{clearTimeout(timer);this.runtimeChild=null;reject(Error('RUNTIME_UNAVAILABLE'))});
+   child.on('close',code=>{
+    clearTimeout(timer);this.runtimeChild=null;
+    if(generation!==this.runtimeGeneration){try{this.runtimeSync({op:'restore'})}catch{}reject(Error(expired?'RUNTIME_TIMEOUT':'RUNTIME_CANCELLED'));return}
+    if(code!==0){reject(Error('RUNTIME_UNAVAILABLE'));return}
+    try{resolve({...JSON.parse(output),busy:false})}catch{reject(Error('RUNTIME_UNAVAILABLE'))}
+   });
+   child.stdin.on('error',()=>{});
+   child.stdin.end(JSON.stringify({op:action,provider,requestId:randomUUID()}));
+  });
  }
  snapshot():Snapshot{return {...this.call({op:'snapshot'}),locked:this.locked}}
  command(type:CommandType,runId:string|null,expectedRevision:number):Snapshot{
