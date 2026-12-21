@@ -1,6 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CommandType, DeskAPI, JournalEvent, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
+import type { CommandType, DeskAPI, JournalEvent, PracticeAction, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
+import { formatWhen } from './when';
 
 declare global {
   interface Window { desk: DeskAPI; }
@@ -38,7 +39,7 @@ const STATUS_LABELS: Record<RuntimeConnection['status'], string> = {
 function formatReset(value: number | null | undefined): string {
   if (value === null || value === undefined) return 'Unknown';
   const date = new Date(value < 1e12 ? value * 1000 : value);
-  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
+  return formatWhen(date);
 }
 
 function formatCount(value: number | null | undefined): string {
@@ -179,6 +180,175 @@ function Connections({ locked }: { locked: boolean }) {
   );
 }
 
+/** Plain-language notes for the controller's codes. The code itself is always shown too. */
+const PRACTICE_NOTES: Record<string, string> = {
+  SITE_UPLOAD_NOT_COMPLETED: 'The practice portal says the CV upload did not complete. Review the new request to attach it again.',
+  SITE_VALIDATION_ERROR: 'The practice portal reported a problem with the form.',
+  HUMAN_CHECK_REQUIRED: 'The portal asks a person to confirm this application. Take control to complete it yourself; the agent never does.',
+  POLICY_BLOCK: 'The guardrail policy blocks this write. Nothing was sent, whatever was approved.',
+  APPROVAL_REQUIRED: 'The policy no longer finds a matching approval. Nothing was sent.',
+  STALE_PAYLOAD: 'The request changed after you saw it (for example the CV file). Nothing was recorded or sent.',
+  FINAL_MISMATCH: 'The portal no longer shows what you approved. Submit was not clicked and the reservation was released.',
+  SUBMIT_UNCONFIRMED: 'The submit outcome is unknown. It will not be retried. Check the portal record to settle it.',
+  PRACTICE_UNRESOLVED: 'An earlier practice submit has an unknown outcome. It will not be retried. Check the portal record to settle it before starting again.',
+  NOT_SUBMITTED: 'The portal record shows no submission. Nothing was recorded in the tracker.',
+  PRACTICE_PDF_UNAVAILABLE: 'The CV could not be built as a PDF. Install the Python requirements in tools/requirements.txt.',
+  PRACTICE_BROWSER_UNAVAILABLE: 'The practice browser is not installed. Install the P0 Playwright Chromium.',
+};
+
+function Practice({ locked }: { locked: boolean }) {
+  const [state, setState] = useState<PracticeSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  // Bumped around each action, so that older state replies are dropped.
+  const epoch = useRef(0);
+  const inFlight = useRef(false);
+
+  // Read only: loading the state never starts the browser.
+  const load = useCallback(async () => {
+    const started = epoch.current;
+    try {
+      const next = await window.desk.practiceState();
+      if (started !== epoch.current) return;
+      setState(next);
+      setLoadError('');
+    } catch (cause) {
+      if (started === epoch.current) setLoadError(errorCode(cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [load]);
+
+  async function act(action: PracticeAction, fingerprint?: string) {
+    if (inFlight.current || !state) return;
+    inFlight.current = true;
+    epoch.current += 1;
+    setBusy(true);
+    setActionError('');
+    try {
+      const next = await window.desk.practice(action, state.revision, fingerprint);
+      epoch.current += 1;
+      setState(next);
+      setLoadError('');
+    } catch (cause) {
+      epoch.current += 1;
+      setActionError(errorCode(cause));
+      // The view may be stale, so fetch the host's current state. Nothing is retried.
+      await load();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  /** The second click of a double-click must not trigger whatever appeared under the pointer. */
+  function onClick(action: PracticeAction, fingerprint?: string) {
+    return (event: { detail: number }) => {
+      if (event.detail <= 1) void act(action, fingerprint);
+    };
+  }
+
+  const pending = state?.pending ?? null;
+  const closed = state !== null && (/^(idle|closed)$/i.test(state.phase)
+    || (state.frame === null && pending === null && state.receipt === null && state.error === null && state.owner === 'agent'));
+  const ready = state !== null && !locked && !busy;
+  const open = ready && !closed;
+  const human = state?.owner === 'human';
+  const complete = state !== null && state.receipt !== null;
+  const final = state !== null && pending !== null && /final|submi/i.test(state.phase);
+  const frame = state?.frame?.startsWith('data:image/') ? state.frame : null;
+  // Continue means: the agent's next allowed step, the person's own security check, or settling an unknown submit.
+  const phase = state?.phase ?? '';
+  // A run that ended or stopped has nothing left to pause: only Close remains (the controller refuses it too).
+  const ended = complete || ['submitting', 'reconciliation', 'complete', 'reconciled', 'stopped', 'blocked', 'error'].includes(phase);
+  const canAdvance = human ? phase === 'human-check' : ['ready', 'reconciliation'].includes(phase);
+  const advanceLabel = human ? 'Complete security check (you)' : phase === 'reconciliation' ? 'Check the portal record' : 'Continue practice';
+
+  return (
+    <section className="card practice" aria-labelledby="practice-title" aria-busy={busy}>
+      <div className="heading">
+        <h2 id="practice-title">Practice application</h2>
+        <span className="status">Local practice portal · fictional data</span>
+      </div>
+      <p className="muted">A rehearsal against a practice portal on this computer, using made-up applicant details. Nothing is sent to a real employer.</p>
+      <p className="muted" role="status">{busy ? 'A practice action is in progress…' : ''}</p>
+      {actionError && <p className="failure" role="alert">The practice action could not be completed. Check the current state before trying again. Error code: {actionError}</p>}
+      {loadError && (
+        <p className="failure" role="alert">
+          {state ? 'Practice details may be out of date; showing the last known state.' : 'Practice state is unavailable.'} Error code: {loadError}
+        </p>
+      )}
+      {state?.error && (
+        <p className="failure" role="alert">
+          {PRACTICE_NOTES[state.error] ?? 'The practice stopped.'} Practice session error: {state.error}
+        </p>
+      )}
+
+      {state === null ? (
+        <p>{loadError ? <button onClick={() => void load()}>Retry</button> : 'Loading…'}</p>
+      ) : (
+        <dl role="status">
+          <div><dt>Phase</dt><dd>{state.phase}</dd></div>
+          <div><dt>Owner</dt><dd>{human ? 'You (execution paused)' : 'Agent'}</dd></div>
+          <div><dt>Revision</dt><dd>{state.revision}</dd></div>
+        </dl>
+      )}
+
+      {human && (
+        <p className="alert">
+          You have control and execution is paused. This is a supervised fixture handoff, not automated one-time-code entry. The screenshot below is display only. Handing back cancels any earlier consent and creates a fresh review.
+        </p>
+      )}
+
+      {frame && (
+        <figure className="frame">
+          <img src={frame} alt="Screenshot of the local practice portal" />
+          <figcaption className="muted">Screenshot only; clicking or typing on it does nothing.</figcaption>
+        </figure>
+      )}
+
+      {pending && (
+        // Keyed so that focus on an approve button never carries over to a different payload.
+        <div key={pending.fingerprint} className="alert approval" role="group" aria-labelledby="approval-title">
+          <h3 id="approval-title">{final ? 'Approve final submission' : 'Your approval is needed'}</h3>
+          <p>{pending.summary}</p>
+          <h4>Exact payload</h4>
+          <pre tabIndex={0}>{JSON.stringify(pending.payload, null, 2)}</pre>
+          <h4>Fingerprint</h4>
+          <code>{pending.fingerprint}</code>
+          <div className="controls">
+            <button className="primary" disabled={!open || human} onClick={onClick('approve', pending.fingerprint)}>
+              {final ? 'Approve final submission' : 'Approve application'}
+            </button>
+            <button disabled={!open || human} onClick={onClick('skip')}>Skip application</button>
+          </div>
+        </div>
+      )}
+
+      {state?.receipt && (
+        <div className="receipt" role="status">
+          <h3>Practice receipt</h3>
+          <p>{state.receipt}</p>
+        </div>
+      )}
+
+      <div className="controls" role="group" aria-label="Practice controls">
+        <button className="primary" disabled={!ready || !closed} onClick={onClick('start')}>Start practice</button>
+        <button disabled={!open || pending !== null || complete || !canAdvance} onClick={onClick('advance')}>{advanceLabel}</button>
+        <button disabled={!open || human || ended} onClick={onClick('take')}>Take control</button>
+        <button disabled={!open || !human} onClick={onClick('handback')}>Hand back</button>
+        <button className="cancel" disabled={!open} onClick={onClick('close')}>Close practice</button>
+      </div>
+    </section>
+  );
+}
+
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [events, setEvents] = useState<JournalEvent[]>([]);
@@ -267,6 +437,8 @@ function App() {
         )}
 
         <Connections locked={snapshot?.locked ?? false} />
+
+        <Practice locked={snapshot?.locked ?? false} />
 
         <section className="card" aria-labelledby="run-title">
           <h2 id="run-title">Current run (demo)</h2>

@@ -2,12 +2,14 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, type IpcMai
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CommandType, Provider, RuntimeAction } from './contracts';
+import type { CommandType, PracticeAction, Provider, RuntimeAction } from './contracts';
 import { Host } from './host';
 
 const COMMANDS: ReadonlySet<string> = new Set<CommandType>(['run.start', 'run.pause', 'run.resume', 'run.cancel', 'run.advance']);
 const RUNTIME_ACTIONS: ReadonlySet<string> = new Set<RuntimeAction>(['refresh', 'disconnect', 'check']);
 const PROVIDERS: ReadonlySet<string> = new Set<Provider>(['codex', 'claude']);
+const PRACTICE_ACTIONS: ReadonlySet<string> = new Set<PracticeAction>(['start', 'advance', 'approve', 'skip', 'take', 'handback', 'close']);
+const FINGERPRINT = /^[0-9a-f]{64}$/i;
 const indexPath = join(__dirname, 'index.html');
 const indexUrl = pathToFileURL(indexPath).href;
 
@@ -80,6 +82,18 @@ function registerIpc(): void {
     if (typeof provider !== 'string' || !PROVIDERS.has(provider)) invalid();
     return desk.runtime(action as RuntimeAction, provider as Provider);
   });
+  handle('desk:practiceState', (desk, args) => (args.length === 0 ? desk.practiceState() : invalid()));
+  handle('desk:practice', (desk, args) => {
+    const [action, revision, fingerprint] = args;
+    if (typeof action !== 'string' || !PRACTICE_ACTIONS.has(action) || !isCount(revision)) invalid();
+    // Only an approval carries a fingerprint, and it must carry one.
+    if (action === 'approve') {
+      if (args.length !== 3 || typeof fingerprint !== 'string' || !FINGERPRINT.test(fingerprint)) invalid();
+      return desk.practice(action, revision, fingerprint);
+    }
+    if (args.length !== 2) invalid();
+    return desk.practice(action as PracticeAction, revision);
+  });
 }
 
 /** Never throws, so a failed cancel cannot stop the screen lock from being recorded. */
@@ -88,6 +102,12 @@ function cancelRuntime(): void {
     host?.cancelRuntime();
   } catch (error) {
     console.error(`Desk runtime cancel failed: ${safeCode(error)}`);
+  }
+  const failed = (error: unknown) => console.error(`Desk practice close failed: ${safeCode(error)}`);
+  try {
+    void host?.closePractice().catch(failed);
+  } catch (error) {
+    failed(error);
   }
 }
 
@@ -140,6 +160,15 @@ if (!app.requestSingleInstanceLock()) {
     window.focus();
   });
   app.on('window-all-closed', () => app.quit());
+  // Quit only after the practice browser and portal are stopped and settled.
+  let practiceClosed = false;
+  app.on('before-quit', (event) => {
+    if (practiceClosed || !host) return;
+    event.preventDefault();
+    practiceClosed = true;
+    const failed = (error: unknown) => console.error(`Desk practice close failed: ${safeCode(error)}`);
+    void host.closePractice().catch(failed).finally(() => app.quit());
+  });
 
   app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));

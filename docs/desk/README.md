@@ -32,6 +32,8 @@ Today `policy.py approve` behaves differently per runtime: Codex always refuses 
 5. The runtime runs `policy.py check` again, gets ALLOW, and continues. The final action still uses `check --consume`.
 6. Required acceptance criteria for that future service include rejected agent capabilities, duplicate clicks, expired sessions, forged provenance, changed attachment bytes, cross-workspace requests and stale decisions. A ledger label or session ID alone proves no human consent. No endpoint in P0 records candidate approval. The runtime must never reach step 3. `policy.py approve` stays off every allow list and rule file, the broker refuses any runtime request to run it, and no tool exposed to the model records approvals.
 
+**P3 status (practice only).** The Desk now implements this human path for its own fictional practice workspace, without changing `policy.py`. The host records the approval with a per-session secret. It is tested against duplicate clicks, stale, replayed and cross-session decisions, changed attachment bytes, policy BLOCK and control handoff. See [the desktop README](../../platform/desktop/README.md#p3-practice-application). Runtimes are not connected to it, and real candidates keep the fallbacks below.
+
 If the fingerprint changed after the card was shown, the press records nothing and a fresh card appears. Until the human approval service meets step 6's criteria, keep the current fallbacks: Codex shows "Waiting for terminal confirmation", and Claude Code shows its own approve permission prompt on the card.
 
 ### Claude Code terms check

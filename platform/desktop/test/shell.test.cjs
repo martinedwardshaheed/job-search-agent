@@ -9,10 +9,17 @@ test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {t
  try{
   let page=await launch();
   assert.equal(await page.evaluate(()=>typeof window.require),'undefined');
-  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['command','replay','runtime','runtimes','snapshot']);
+  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['command','practice','practiceState','replay','runtime','runtimes','snapshot']);
   await assert.rejects(page.evaluate(()=>window.desk.command('fs.write',null,0)),/INVALID_REQUEST/);
   assert.equal((await page.evaluate(()=>window.desk.runtimes())).connections.length,2);
   await assert.rejects(page.evaluate(()=>window.desk.runtime('check','invalid')),/INVALID_REQUEST/);
+  const practice=await page.evaluate(()=>window.desk.practiceState());
+  assert.equal(practice.phase,'idle');assert.equal(practice.pending,null);assert.equal(practice.frame,null);
+  // Named commands only; approve needs the full 64-hex fingerprint and nothing else carries one.
+  for(const args of [['fs.write',0],['approve',0],['approve',0,'abc'],['approve',0,'g'.repeat(64)],['start',0,'a'.repeat(64)],['start',-1],['start','0'],['take',0,null]])
+   await assert.rejects(page.evaluate(a=>window.desk.practice(...a),args),/INVALID_REQUEST/);
+  await assert.rejects(page.evaluate(()=>window.desk.practice('approve',0,'a'.repeat(64))),/PRACTICE_CLOSED/);
+  await assert.rejects(page.evaluate(()=>window.desk.practice('take',0)),/PRACTICE_CLOSED/);
   let s=await page.evaluate(()=>window.desk.snapshot());assert.equal(s.run,null);
   s=await page.evaluate(()=>window.desk.command('run.start',null,0));
   const id=s.run.id;
