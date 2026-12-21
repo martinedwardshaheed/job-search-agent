@@ -6,6 +6,8 @@ export interface DeskAPI {
  snapshot():Promise<Snapshot>;
  practiceState():Promise<PracticeSnapshot>;
  practiceHistory():Promise<PracticeHistory>;
+ store():Promise<StoreSnapshot>;
+ storeAction(action:StoreAction,name?:string):Promise<StoreSnapshot>;
  practice(action:PracticeAction,revision:number,fingerprint?:string):Promise<PracticeSnapshot>;
  runtimes():Promise<RuntimeSnapshot>;
  runtime(action:RuntimeAction,provider:Provider):Promise<RuntimeSnapshot>;
@@ -57,3 +59,12 @@ export interface PracticeRecord {
  events:PracticeEvent[];
 }
 export interface PracticeHistory {runs:PracticeRecord[];}
+
+/** Local store health (P6). Backup names only: no paths. */
+export type StoreAction='backup'|'restore';
+export interface StoreBackup {name:string; kind:'daily'|'manual'|'pre-update'; schema:number; stamp:string;}
+export interface StoreSnapshot {
+ status:'ok'|'fresh'|'restored'|'damaged_fresh'|'newer';
+ schema:number|null; supported:number; backups:StoreBackup[];
+ restored:string|null; setAside:string|null; saved:string|null;
+}

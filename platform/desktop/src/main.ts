@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, shell, type
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CommandType, GmailAction, PracticeAction, Provider, RuntimeAction } from './contracts';
+import type { CommandType, GmailAction, PracticeAction, Provider, RuntimeAction, StoreAction } from './contracts';
 import { MemoryVault } from './gmail';
 import { Host } from './host';
 import { SafeStorageVault } from './vault';
@@ -12,6 +12,7 @@ const RUNTIME_ACTIONS: ReadonlySet<string> = new Set<RuntimeAction>(['refresh', 
 const PROVIDERS: ReadonlySet<string> = new Set<Provider>(['codex', 'claude']);
 const PRACTICE_ACTIONS: ReadonlySet<string> = new Set<PracticeAction>(['start', 'advance', 'approve', 'skip', 'take', 'handback', 'close']);
 const FINGERPRINT = /^[0-9a-f]{64}$/i;
+const BACKUP_NAME = /^desk-(daily|manual|pre-update)-v[0-9]{1,3}-[0-9]{8}T[0-9]{12}Z\.sqlite3$/;
 const GMAIL_ACTIONS: ReadonlySet<string> = new Set<GmailAction>(['connect', 'cancel', 'read', 'disconnect', 'revoke']);
 const indexPath = join(__dirname, 'index.html');
 const indexUrl = pathToFileURL(indexPath).href;
@@ -86,6 +87,13 @@ function registerIpc(): void {
     if (args.length !== 2 || typeof action !== 'string' || !RUNTIME_ACTIONS.has(action)) invalid();
     if (typeof provider !== 'string' || !PROVIDERS.has(provider)) invalid();
     return desk.runtime(action as RuntimeAction, provider as Provider);
+  });
+  handle('desk:store', (desk, args) => (args.length === 0 ? desk.store() : invalid()));
+  handle('desk:storeAction', (desk, args) => {
+    const [action, name] = args;
+    if (action === 'backup' && args.length === 1) return desk.storeAction('backup');
+    if (action === 'restore' && args.length === 2 && typeof name === 'string' && BACKUP_NAME.test(name)) return desk.storeAction('restore' as StoreAction, name);
+    return invalid();
   });
   handle('desk:gmail', (desk, args) => (args.length === 0 ? desk.gmail() : invalid()));
   handle('desk:gmailAction', (desk, args) => {
