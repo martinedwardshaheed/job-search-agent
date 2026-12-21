@@ -32,6 +32,8 @@ test('screen map: keyboard, focus, headings and no overflow at 1440 and 390 px',
    assert.match(id,/^screen-[a-z]+-title$/,`focus after opening ${name}`);
    assert.equal(await page.evaluate(()=>document.activeElement.textContent),name);
    assert.equal(await page.locator('nav button[aria-current="page"]').innerText().then(t=>t.split('\n')[0]),name);
+   // Every shown time reads the same way: "4 Mar 2026, 13:30 GST", never a numeric month/day order.
+   for(const t of await page.locator('time').allInnerTexts())assert.match(t,/^\d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} \S+$/,`${name}: ${t}`);
   }
   for(const [width,height] of [[1440,900],[390,844]]){
    await app.evaluate(({BrowserWindow},[w,h])=>{const b=BrowserWindow.getAllWindows()[0];b.setMinimumSize(320,320);b.setContentSize(w,h)},[width,height]);

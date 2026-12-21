@@ -42,6 +42,7 @@ test('Phone view UI: fingerprint shown, one-time code pairs, Today titles only, 
   const code=await info.locator('.pair-code').innerText();
   assert.equal((await go('POST','/pair',new URLSearchParams({code,name:'Test phone'}).toString())).status,303);
   await card.getByRole('list',{name:'Paired phones'}).getByText(/Test phone/).waitFor(LONG);
+  assert.match(await card.getByRole('list',{name:'Paired phones'}).innerText(),/Test phone · last seen \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} \S+ · expires \d{1,2} [A-Z][a-z]{2} \d{4}/);
   let r=await go('GET','/');
   assert.match(r.body,/<h1>Today<\/h1>/);assert.match(r.body,/Nothing needs you right now|<li>/);
   assert.doesNotMatch(r.body,/<form[^>]*action="\/(?!forget)/,'the phone has no actions');

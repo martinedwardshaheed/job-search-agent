@@ -30,7 +30,7 @@ test('Calendar UI: separate consent, job events on Today, nothing private shown,
   for(const leak of ['Dentist','passport','meet.example','hm@fabrikam'])assert.equal(text.includes(leak),false,leak);
   await nav(/^Today/).click();
   const queue=page.getByRole('list',{name:'Open items'}).locator('li.event');
-  assert.equal(await queue.count(),2);assert.match(await queue.first().innerText(),/Interview: Interview: Fabrikam PMO Analyst[\s\S]*online/i);
+  assert.equal(await queue.count(),2);const first=await queue.first().innerText();assert.match(first,/Interview: Fabrikam PMO Analyst[\s\S]*\d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} \S+ · online/);assert.doesNotMatch(first,/Interview: Interview/i);
   await nav('Inbox').click();
   await cal.getByRole('button',{name:'Disconnect and revoke access'}).click();
   await cal.getByRole('status').filter({hasText:'Not connected'}).waitFor({timeout:30000});

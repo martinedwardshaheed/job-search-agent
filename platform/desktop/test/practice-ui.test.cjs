@@ -117,6 +117,20 @@ test('practice UI: upload error, CV twice, answers reviewed, handoff, fresh fina
   assert.equal(fs.existsSync(ws[0]),false);
   if(process.env.DESK_SCREENSHOT)await page.screenshot({path:process.env.DESK_SCREENSHOT,fullPage:true});
 
+  // 6b. A run that stopped (the CV changed after review) offers only Close: no takeover, no Continue.
+  await panel.getByRole('button',{name:'Start practice'}).click();
+  await card.waitFor(LONG);
+  fs.appendFileSync(path.join(workspaces(dir)[0],'candidate/cv/out/ALEX_SAMPLE_RIVERA_CV_fabrikam_pmo_analyst.pdf'),'\n% changed after review');
+  await card.getByRole('button',{name:'Approve application'}).click();
+  let stopped;for(let i=0;i<600&&!stopped;i++){const st=await page.evaluate(()=>window.desk.practiceState());if(/^(stopped|blocked)$/.test(st.phase))stopped=st;else await new Promise(r=>setTimeout(r,200))}
+  assert.ok(stopped,'the run stopped');assert.match(stopped.error,/STALE_PAYLOAD|POLICY_BLOCK/);
+  await alert.filter({hasText:stopped.error}).first().waitFor(LONG);
+  assert.equal(await panel.getByRole('button',{name:'Take control'}).isDisabled(),true,'Take control after the run stopped');
+  assert.equal(await panel.getByRole('button',{name:'Continue practice'}).isDisabled(),true);
+  assert.equal(await panel.getByRole('button',{name:'Close practice'}).isDisabled(),false);
+  await panel.getByRole('button',{name:'Close practice'}).click();
+  await phase(page,'closed');
+
   // 7. Closing the shell mid-practice stops everything it owns.
   await panel.getByRole('button',{name:'Start practice'}).click();
   await card.waitFor(LONG);

@@ -26,6 +26,7 @@ test('Drafts UI: exact payload shown, approval creates one verified draft, Today
   await form.getByRole('button',{name:'Review the exact message'}).click();
   const review=card.getByRole('region',{name:'Draft awaiting approval'});await review.waitFor(LONG);
   assert.match(await review.innerText(),/hiring@fabrikam\.example, coordinator@fabrikam\.example[\s\S]*Following up on the PMO Analyst role[\s\S]*Thank you for your time/);
+  assert.match(await review.innerText(),/valid until \d{2}:\d{2} \S+/);
   assert.equal(g.state.drafts.size,0,'review created a draft');
   await nav(/^Today/).click();
   assert.match(await page.getByRole('list',{name:'Open items'}).innerText(),/A Gmail draft is waiting for your approval/);
@@ -34,7 +35,7 @@ test('Drafts UI: exact payload shown, approval creates one verified draft, Today
   await card.getByRole('status').filter({hasText:'Draft created in Gmail and checked'}).waitFor(LONG);
   assert.equal(g.state.drafts.size,1);
   const log=card.getByRole('list',{name:'Drafts created'});
-  assert.match(await log.innerText(),/2 recipients[\s\S]*Checked in Gmail/);
+  assert.match(await log.innerText(),/\d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} \S+ · 2 recipients[\s\S]*Checked in Gmail/);
   assert.equal((await log.innerText()).includes('fabrikam'),false,'the log holds no addresses');
   assert.ok(!g.calls.some(x=>x.kind==='drafts'&&/send|messages/.test(x.path)),'something was sent');
   // The journal holds no message text.
