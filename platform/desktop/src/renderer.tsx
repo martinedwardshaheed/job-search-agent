@@ -596,7 +596,7 @@ function Jobs({ history, error }: { history: PracticeHistory | null; error: stri
 const BACKUP_KINDS: Record<StoreBackup['kind'], string> = { daily: 'Daily', manual: 'Manual', 'pre-update': 'Before an update' };
 function backupTime(stamp: string): string {
   const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/.exec(stamp);
-  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString() : stamp;
+  return m ? formatWhen(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])) : stamp;
 }
 const backupFrom = (store: StoreSnapshot, name: string | null) => store.backups.find((b) => b.name === name);
 

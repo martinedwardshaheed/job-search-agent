@@ -47,6 +47,7 @@ test('fresh install and offline startup: records created, one backup, no network
   await run.nav('Activity').click();
   await run.page.getByRole('button',{name:'Back up now'}).click();
   await run.page.getByText(/^Backup saved:/).waitFor(LONG);
+  assert.match(await run.page.getByText(/^Backup saved:/).innerText(),/^Backup saved: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} \S+\.$/);
   assert.deepEqual((await run.page.evaluate(()=>window.desk.store())).backups.map(b=>b.kind).sort(),['daily','manual']);
  }finally{if(run)await run.app.close();await g.close().catch(()=>{});clean(dir)}
 });
