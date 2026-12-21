@@ -1,6 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CommandType, DeskAPI, JournalEvent, PracticeAction, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
+import { formatWhen } from './when';
 
 declare global {
   interface Window { desk: DeskAPI; }
@@ -38,7 +39,7 @@ const STATUS_LABELS: Record<RuntimeConnection['status'], string> = {
 function formatReset(value: number | null | undefined): string {
   if (value === null || value === undefined) return 'Unknown';
   const date = new Date(value < 1e12 ? value * 1000 : value);
-  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
+  return formatWhen(date);
 }
 
 function formatCount(value: number | null | undefined): string {
@@ -264,6 +265,8 @@ function Practice({ locked }: { locked: boolean }) {
   const frame = state?.frame?.startsWith('data:image/') ? state.frame : null;
   // Continue means: the agent's next allowed step, the person's own security check, or settling an unknown submit.
   const phase = state?.phase ?? '';
+  // A run that ended or stopped has nothing left to pause: only Close remains (the controller refuses it too).
+  const ended = complete || ['submitting', 'reconciliation', 'complete', 'reconciled', 'stopped', 'blocked', 'error'].includes(phase);
   const canAdvance = human ? phase === 'human-check' : ['ready', 'reconciliation'].includes(phase);
   const advanceLabel = human ? 'Complete security check (you)' : phase === 'reconciliation' ? 'Check the portal record' : 'Continue practice';
 
@@ -338,7 +341,7 @@ function Practice({ locked }: { locked: boolean }) {
       <div className="controls" role="group" aria-label="Practice controls">
         <button className="primary" disabled={!ready || !closed} onClick={onClick('start')}>Start practice</button>
         <button disabled={!open || pending !== null || complete || !canAdvance} onClick={onClick('advance')}>{advanceLabel}</button>
-        <button disabled={!open || human || complete} onClick={onClick('take')}>Take control</button>
+        <button disabled={!open || human || ended} onClick={onClick('take')}>Take control</button>
         <button disabled={!open || !human} onClick={onClick('handback')}>Hand back</button>
         <button className="cancel" disabled={!open} onClick={onClick('close')}>Close practice</button>
       </div>

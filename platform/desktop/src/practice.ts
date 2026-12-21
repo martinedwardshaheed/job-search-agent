@@ -252,7 +252,8 @@ export class PracticeController {
   private async take(): Promise<void> {
     const s = this.live();
     if (this.gate.owner === 'human') return;
-    if (['submitting', 'reconciliation', 'complete'].includes(this.phase)) fail('INVALID_TRANSITION');
+    // Nothing to pause once the run has ended or stopped; a takeover there would let hand-back carry a stopped run on.
+    if (['submitting', 'reconciliation', 'complete', 'reconciled', 'stopped', 'blocked', 'error'].includes(this.phase)) fail('INVALID_TRANSITION');
     // Withdraw everything first, so nothing the agent queued can still run.
     const checkpoint = this.phase === 'checkpoint';
     this.pending = null; this.ready = null;
