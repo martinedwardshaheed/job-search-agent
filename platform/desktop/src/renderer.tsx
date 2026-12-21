@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
 import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem } from './today';
+import { formatWhen } from './when';
 
 declare global {
   interface Window { desk: DeskAPI; }
@@ -39,7 +40,13 @@ const STATUS_LABELS: Record<RuntimeConnection['status'], string> = {
 function formatReset(value: number | null | undefined): string {
   if (value === null || value === undefined) return 'Unknown';
   const date = new Date(value < 1e12 ? value * 1000 : value);
-  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
+  return formatWhen(date);
+}
+
+/** A mail Date header in the Desk's format and zone; the header itself if it cannot be read. */
+function shownDate(value: string): string {
+  const shown = formatWhen(value);
+  return shown === 'Unknown' ? value : shown;
 }
 
 function formatCount(value: number | null | undefined): string {
@@ -249,7 +256,7 @@ function Gmail({ locked, onState }: { locked: boolean; onState?: (next: GmailSna
             {state.items.map((item) => (
               <li key={item.id} className={item.suspicious ? 'suspicious' : ''}>
                 <strong>{CATEGORY_LABELS[item.category]}</strong> · {item.subject || '(no subject)'}
-                <span className="muted"> — {item.from}{item.received ? ` · ${item.received}` : ''}</span>
+                <span className="muted"> — {item.from}{item.received ? ` · ${shownDate(item.received)}` : ''}</span>
                 <div>Deadline: {item.deadline ?? 'none stated'}{item.flags.includes('assessment_link') ? ' · Assessment link: open it yourself; The Desk never opens it' : ''}</div>
                 {item.suspicious && <div className="failure" role="note">Possible scam or manipulation: it asks for {item.flags.filter((f) => f !== 'link' && f !== 'assessment_link').map((f) => f.replaceAll('_', ' ')).join(', ')}. Reported only; nothing was done.</div>}
               </li>
@@ -356,6 +363,8 @@ function Practice({ locked, onState }: { locked: boolean; onState?: (next: Pract
   const frame = state?.frame?.startsWith('data:image/') ? state.frame : null;
   // Continue means: the agent's next allowed step, the person's own security check, or settling an unknown submit.
   const phase = state?.phase ?? '';
+  // A run that ended or stopped has nothing left to pause: only Close remains (the controller refuses it too).
+  const ended = complete || ['submitting', 'reconciliation', 'complete', 'reconciled', 'stopped', 'blocked', 'error'].includes(phase);
   const canAdvance = human ? phase === 'human-check' : ['ready', 'reconciliation'].includes(phase);
   const advanceLabel = human ? 'Complete security check (you)' : phase === 'reconciliation' ? 'Check the portal record' : 'Continue practice';
 
@@ -439,7 +448,7 @@ function Practice({ locked, onState }: { locked: boolean; onState?: (next: Pract
       <div className="controls sticky" role="group" aria-label="Practice controls">
         <button className="primary" disabled={!ready || !closed} onClick={onClick('start')}>Start practice</button>
         <button disabled={!open || pending !== null || complete || !canAdvance} onClick={onClick('advance')}>{advanceLabel}</button>
-        <button disabled={!open || human || complete} onClick={onClick('take')}>Take control</button>
+        <button disabled={!open || human || ended} onClick={onClick('take')}>Take control</button>
         <button disabled={!open || !human} onClick={onClick('handback')}>Hand back</button>
         <button className="cancel" disabled={!open} onClick={onClick('close')}>Close practice</button>
       </div>
@@ -467,8 +476,8 @@ const OUTCOME_LABELS = { approved: 'Approved by you', skipped: 'Skipped by you',
 
 function when(value: string | null | undefined): string {
   if (!value) return 'Unknown';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  const shown = formatWhen(value);
+  return shown === 'Unknown' ? value : shown;
 }
 
 function screenFromHash(): Screen {
