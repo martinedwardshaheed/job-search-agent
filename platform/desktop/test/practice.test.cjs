@@ -111,6 +111,7 @@ test('changed attachment bytes, policy BLOCK and a decision from another session
   fs.writeFileSync(path.join(c.workspace,'candidate/state',`halt-${day}.txt`),'platform warning');
   await assert.rejects(approve(c),/POLICY_BLOCK/);
   assert.equal(c.snapshot().phase,'blocked');assert.equal(count(c,'upload'),0);assert.equal(ledger(c).length,0);
+  await assert.rejects(c.act('take',c.snapshot().revision),/INVALID_TRANSITION/);assert.equal(c.snapshot().phase,'blocked');
  }finally{await c.close();f.cleanup()}
 });
 
@@ -122,6 +123,8 @@ test('a changed page after the final approval stops before Submit and releases t
   await fetch(c.portal+'/apply/step2',{method:'POST',body,redirect:'manual'});
   await assert.doesNotReject(approve(c));
   s=c.snapshot();assert.equal(s.phase,'stopped');assert.equal(s.error,'FINAL_MISMATCH');
+  // A stopped run cannot be taken over and handed back to carry on: only Close remains.
+  await assert.rejects(c.act('take',s.revision),/INVALID_TRANSITION/);assert.equal(c.snapshot().owner,'agent');assert.equal(c.snapshot().phase,'stopped');
   assert.equal(count(c,'submitted'),0);assert.deepEqual(status(c),{rows:0,attempts:[],submissions:0});
  }finally{await c.close();f.cleanup()}
 });
