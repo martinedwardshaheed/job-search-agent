@@ -143,7 +143,10 @@ export class PhoneServer {
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const send = (status: number, body: string, type = 'text/html; charset=utf-8', extra: Record<string, string> = {}) => {
-      res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+      res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        // same-origin, not no-referrer: under no-referrer a browser sends "Origin: null" on its own form POST,
+        // which the check below would refuse. Cross-site requests still carry no referrer and no usable Origin.
+        'Referrer-Policy': 'same-origin',
         'Content-Security-Policy': "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         'X-Frame-Options': 'DENY', ...extra });
       res.end(body);
