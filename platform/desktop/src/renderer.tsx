@@ -1,7 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CalendarAction, CalendarSnapshot, CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
-import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem } from './today';
+import { decisionHistory, deriveToday, eventDetail, eventSubject, unsettled, type Screen, type TodayItem } from './today';
 import { formatWhen } from './when';
 
 declare global {
@@ -355,8 +355,8 @@ function Calendar({ locked, onState }: { locked: boolean; onState?: (next: Calen
             <ul className="inbox" aria-label="Upcoming job events">
               {state.events.map((event) => (
                 <li key={event.id}>
-                  <strong>{EVENT_KINDS[event.kind]}</strong> · {event.title}
-                  <div className="muted">{event.allDay ? `${new Date(event.start).toLocaleDateString()} (all day)` : new Date(event.start).toLocaleString()}{event.online ? ' · online' : ''}{event.location ? ` · ${event.location}` : ''}</div>
+                  <strong>{EVENT_KINDS[event.kind]}</strong>{eventSubject(event) ? ` · ${eventSubject(event)}` : ''}
+                  <div className="muted">{eventDetail(event)}</div>
                 </li>
               ))}
             </ul>
