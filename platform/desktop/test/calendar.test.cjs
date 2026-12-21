@@ -7,7 +7,7 @@ for(const name of ['calendar','google','gmail','today'])esbuild.buildSync({entry
 const {CalendarConnector,CALENDAR_SCOPE,classifyEvent}=require(path.join(build,'calendar.cjs'));
 const {apisFrom}=require(path.join(build,'google.cjs'));
 const {MemoryVault}=require(path.join(build,'gmail.cjs'));
-const {deriveToday}=require(path.join(build,'today.cjs'));
+const {deriveToday,eventTitle,eventDetail}=require(path.join(build,'today.cjs'));
 process.on('exit',()=>fs.rmSync(build,{recursive:true,force:true}));
 
 async function setup(opts={},extra={}){
@@ -74,8 +74,15 @@ test('triage rules, Today ordering and loopback-only test endpoints',()=>{
   {id:'b',kind:'assessment',title:'Later',start:'2027-01-03T10:00:00Z',end:null,allDay:false,location:null,online:false}]};
  const gmail={status:'connected',items:[{id:'m',category:'assessment',from:'x',subject:'s',received:null,deadline:'Friday',flags:[],suspicious:false}]};
  const items=deriveToday(null,null,gmail,null,calendar,now);
- assert.deepEqual(items.map(i=>i.kind),['deadline','event']);assert.match(items[1].title,/^Interview: Interview/);assert.match(items[1].detail,/online/);
+ assert.deepEqual(items.map(i=>i.kind),['deadline','event']);assert.equal(items[1].title,'Interview');assert.match(items[1].detail,/online/);
  assert.deepEqual(deriveToday(null,null,null,null,{status:'reconnect',events:null},now).map(i=>i.title),['Calendar: reconnect needed']);
+ // The kind's label is not repeated when the event's own title starts with it.
+ for(const [kind,title,want] of [['interview','Interview: Fabrikam PMO Analyst','Interview: Fabrikam PMO Analyst'],['interview','interview - Contoso','Interview: Contoso'],
+  ['interview','Fabrikam interview','Interview: Fabrikam interview'],['interview','Interview prep with Sam','Interview: Interview prep with Sam'],
+  ['recruiter_call','Recruiter call: Northwind','Recruiter call: Northwind'],['assessment','Assessment','Assessment']])assert.equal(eventTitle({kind,title}),want,title);
+ // An all-day event keeps its calendar date in any zone; a timed one is shown in the Desk format.
+ assert.match(eventDetail({start:'2026-12-23',allDay:true,online:false,location:'Remote'}),/^23 Dec 2026 \(all day\) · Remote$/);
+ assert.match(eventDetail({start:'2026-12-23T10:00:00Z',allDay:false,online:true,location:null}),/^2[34] Dec 2026, \d{2}:\d{2} \S+ · online$/);
  assert.equal(apisFrom(undefined).calendar,'https://www.googleapis.com/calendar/v3');
  const partial=apisFrom(JSON.stringify({auth:'http://127.0.0.1:1/a',token:'http://127.0.0.1:1/t',revoke:'http://127.0.0.1:1/r'}));
  assert.equal(partial.calendar,'http://127.0.0.1:9');assert.equal(partial.drive,'http://127.0.0.1:9');
