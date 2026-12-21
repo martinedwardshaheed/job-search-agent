@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CalendarAction, CalendarSnapshot, CommandType, DeskAPI, PhoneAction, PhoneSnapshot, DraftLogEntry, DraftsAction, DraftsSnapshot, DriveAction, DriveSnapshot, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
+import type { ApiAction, ApiSnapshot, CalendarAction, CalendarSnapshot, CommandType, DeskAPI, PhoneAction, PhoneSnapshot, DraftLogEntry, DraftsAction, DraftsSnapshot, DriveAction, DriveSnapshot, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
 import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem, eventDetail, eventSubject } from './today';
 import { formatDay, formatTime, formatWhen } from './when';
 
@@ -110,6 +110,100 @@ const PHONE_NOTES: Record<string, string> = {
   PHONE_VAULT_UNAVAILABLE: 'No OS secret store is available to keep the phone view’s keys safely.',
   PHONE_OFF: 'Turn the phone view on first.',
 };
+
+const API_NOTES: Record<string, string> = {
+  API_KEY_FORMAT: 'That does not look like an Anthropic API key (it starts with sk-ant-).',
+  API_KEY_INVALID: 'Anthropic did not accept this key.',
+  API_FORBIDDEN: 'This key is not allowed to do that.',
+  API_RATE_LIMITED: 'Anthropic asked us to slow down. Nothing is retried automatically.',
+  API_REJECTED: 'Anthropic rejected the request, for example because the account has no credit.',
+  API_UNAVAILABLE: 'Anthropic could not be reached.',
+  API_CAP_REQUIRED: 'Set a monthly cap before any paid call.',
+  API_CAP_REACHED: 'This call could take the month past your cap, so it was not made.',
+  API_MODEL_UNPRICED: 'The Desk has no price for that model, so it will not call it.',
+  API_REFUSED: 'The model declined the request. Its usage was still metered.',
+  API_VAULT_UNAVAILABLE: 'No OS secret store is available to keep the key safely.',
+};
+const usd = (n: number) => `$${n < 0.01 && n > 0 ? n.toFixed(6) : n.toFixed(2)}`;
+
+function ApiKey({ locked }: { locked: boolean }) {
+  const [state, setState] = useState<ApiSnapshot | null>(null);
+  const [key, setKey] = useState('');
+  const [cap, setCap] = useState('');
+  const [model, setModel] = useState('claude-opus-5-5');
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => { try { setState(await window.desk.api()); } catch (cause) { setError(errorCode(cause)); } }, []);
+  useEffect(() => { void load(); }, [load]);
+  async function act(action: ApiAction, arg?: string | number) {
+    if (busy) return;
+    setBusy(true); setError(''); setConfirm(false);
+    try { setState(await window.desk.apiAction(action, arg)); if (action === 'save') setKey(''); } catch (cause) { setError(errorCode(cause)); await load(); } finally { setBusy(false); }
+  }
+  const code = error || state?.lastError || '';
+  const has = !!state && state.status !== 'none';
+  const row = state?.prices.models.find((m) => m.id === model);
+  return (
+    <section className="card api" aria-labelledby="api-title" aria-busy={busy}>
+      <div className="heading">
+        <h3 id="api-title">Anthropic API · pay per use</h3>
+        <span className="status" role="status">{!state ? 'Loading…' : state.status === 'none' ? 'No key' : state.status === 'checked' ? `Key ${state.keyHint} · checked` : `Key ${state.keyHint} · saved`}</span>
+      </div>
+      <p className="muted">Optional. The Desk normally uses your Claude or ChatGPT subscription. An API key is billed per token by Anthropic. The key is kept in this computer’s secret store and never shown again. Only the diagnostic below costs money, and only when you press it.</p>
+      {code && <p className="failure" role="alert">{API_NOTES[code] ?? 'The API request could not be completed.'} Error code: {code}</p>}
+      {!has ? (
+        <form className="compose" aria-label="Save an API key" onSubmit={(e) => { e.preventDefault(); void act('save', key); }}>
+          <label>API key <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false} /></label>
+          <button className="primary" type="submit" disabled={busy || locked || !key}>Save key</button>
+        </form>
+      ) : (
+        <div className="controls" role="group" aria-label="API key controls">
+          <button disabled={busy || locked} onClick={() => void act('check')}>Check key (free)</button>
+          <button className="cancel" disabled={busy} onClick={() => void act('forget')}>Forget key</button>
+        </div>
+      )}
+      {state && (
+        <>
+          <dl className="meter">
+            <dt>This month (estimate)</dt><dd>{usd(state.spentThisMonth)}{state.unpricedThisMonth ? ` + ${state.unpricedThisMonth} unpriced` : ''}</dd>
+            <dt>Monthly cap</dt><dd>{state.cap === null ? 'Not set: no paid calls' : usd(state.cap)}</dd>
+          </dl>
+          <form className="inline" aria-label="Monthly cap" onSubmit={(e) => { e.preventDefault(); void act('cap', Number(cap)); }}>
+            <label>Cap in USD <input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} placeholder="5.00" /></label>
+            <button type="submit" disabled={busy || locked || cap.trim() === '' || Number.isNaN(Number(cap))}>Set cap</button>
+          </form>
+        </>
+      )}
+      {has && state && (
+        <div className="approval" role="region" aria-label="Paid diagnostic">
+          <label>Model <select value={model} onChange={(e) => { setModel(e.target.value); setConfirm(false); }}>
+            {state.prices.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </select></label>
+          {row && <p className="muted">Prices per million tokens: input ${row.input}, output ${row.output}, cache write ${row.write5m} (5 min) / ${row.write1h} (1 h), cache read ${row.cacheRead}. From the Claude pricing page ({state.prices.source}), copied {state.prices.retrieved}. Estimates only; your Anthropic bill is authoritative.</p>}
+          {confirm ? (
+            <div className="controls">
+              <button className="primary" disabled={busy || locked} onClick={() => void act('diagnostic', model)}>Yes, make one paid call</button>
+              <button disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
+            </div>
+          ) : <button disabled={busy || locked || state.cap === null} onClick={() => setConfirm(true)}>Run paid diagnostic…</button>}
+          {confirm && <p className="alert" role="status">This sends one short request (at most 1,024 output tokens) and is billed to your Anthropic account.</p>}
+        </div>
+      )}
+      {state && state.recent.length > 0 && (
+        <>
+          <h4>Metered calls</h4>
+          <table className="usage" aria-label="Metered calls">
+            <thead><tr><th>When</th><th>Model</th><th>Input</th><th>Cache write</th><th>Cache read</th><th>Output</th><th>Estimate</th></tr></thead>
+            <tbody>{state.recent.map((r) => (
+              <tr key={r.stamp + r.model}><td>{formatWhen(r.stamp)}</td><td>{r.model}</td><td>{r.input}</td><td>{r.write5m + r.write1h}</td><td>{r.cacheRead}</td><td>{r.output}</td><td>{r.usd === null ? 'no price' : usd(r.usd)}</td></tr>
+            ))}</tbody>
+          </table>
+        </>
+      )}
+    </section>
+  );
+}
 
 function PhoneView({ locked }: { locked: boolean }) {
   const [state, setState] = useState<PhoneSnapshot | null>(null);
@@ -1226,6 +1320,7 @@ function App() {
             {title('connections', 'Connections')}
             <Connections locked={locked} onState={setRuntimes} />
             <PhoneView locked={locked} />
+            <ApiKey locked={locked} />
             <p className="muted">Gmail: {gmail ? GMAIL_STATUS[gmail.status] : 'Unknown'}. <button onClick={() => go('inbox')}>Manage Gmail in Inbox</button></p>
           </section>
           <section className="screen" hidden={screen !== 'activity'} aria-labelledby="screen-activity-title">

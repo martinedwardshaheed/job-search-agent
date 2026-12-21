@@ -1,4 +1,4 @@
-# The Desk local shell · P1–P10
+# The Desk local shell · P1–P11
 
 P1 implements a local Electron shell with a fake runtime and a durable SQLite event journal. Start, advance, pause, resume and cancel a practice run. Reload history replays journal events. There are no provider calls, connector operations or external application writes in this phase.
 
@@ -418,3 +418,58 @@ Optional and **off by default**. When the person turns it on (**Connections → 
 - No QR code; the address and code are typed.
 - The phone page refreshes every 30 seconds; there is no push.
 - Single-user; a guest network that isolates clients blocks it.
+
+## P11 API billing (Later · API billing)
+
+Optional and **off by default**. The Desk's runtimes stay on the person's subscriptions (P2), which still refuse to start when paid credentials are present in the environment. P11 adds a separate, opt-in **Anthropic API key** on the **Connections** screen.
+
+**Key:**
+
+- Typed once into a password field and stored in the OS vault (`connections/local.anthropic-api.vault`). It is never returned to the window (only `…` and the last 4 characters), never written to the journal, and never put in the environment.
+- Calls use the official SDK (`@anthropic-ai/sdk` 1.23.0, pinned) with an **explicit** key and base URL, so `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and saved `ant` profiles cannot replace or redirect them.
+- `maxRetries: 0`: one press is at most one request.
+
+**Free check:** *Check key* lists models (`GET /v1/models`), which uses no tokens.
+
+**The only paid call:** *Run paid diagnostic…* then *Yes, make one paid call*. This is one Messages request: the prompt "Reply exactly THE_DESK_OK.", `max_tokens` 1024 and effort `low`, to a model chosen from the price table.
+
+**Cap:**
+
+- It is refused before any network call unless a monthly cap is set (USD, 0 to 1,000).
+- Before each call, the estimated spend this month plus the call's worst case (200 input and 1,024 output tokens, at US-inference prices) must fit under the cap.
+- A month with any unpriced entry blocks further paid calls.
+
+**Metering:**
+
+- Every paid response's `usage` is recorded in the journal's new additive `api_usage` table: model, input, 5-minute and 1-hour cache writes, cache reads, output, outcome and price-table date. A refusal is metered too.
+- **The USD estimate** comes from `src/prices.ts`. It is priced by the model that answered (`response.model`) and multiplied by 1.1 when `usage.inference_geo` is `us`. Claude Haiku 5.5 uses its higher prices once the whole prompt, cache included, is over 100,000 tokens.
+
+**Prices:**
+
+- Copied by hand on **2026-12-21** from the official pricing page (`https://platform.claude.com/docs/en/about-claude/pricing`, "Model pricing"), for Claude Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2.
+- They are never fetched at run time and never guessed. A model that is not in the table has no estimate and cannot be called.
+- The window shows the source and the date, and says that **the Anthropic bill is authoritative**.
+
+**Verification:**
+
+- `test/billing.test.cjs` (against `test/fake-anthropic.cjs`):
+  - key format; the key never returned; check is free
+  - no call without a cap, for an unpriced model or over the cap
+  - one request with the exact parameters; usage metered and priced
+  - 401, 403, 400 and 429 coded and **not retried**
+  - a refusal metered at US prices
+  - environment credentials and base URL ignored
+  - price-table values and the pricing rules
+- `test/billing-ui.test.cjs`: the whole flow in the window. The key is absent from window state and the journal file, there is no paid call before confirmation, and the metered row shows $0.000320.
+- `shell.test.cjs`: IPC argument rules.
+- pytest: `api_usage` validation and the month total.
+
+**Limits:**
+
+- Not run against the real API: no paid call was made in development or CI. A single real diagnostic (a few hundredths of a cent) is the person's call.
+- Only the diagnostic uses the key. No Desk workflow runs on the API yet.
+- Anthropic only; OpenAI API billing is out of scope.
+- The price table is manual and dated, and must be updated by hand when prices change.
+- The estimate ignores Batch, fast mode, server tools and negotiated discounts, none of which the diagnostic uses.
+- Months are UTC calendar months.
+- The key format check (`sk-ant-…`) is a typing aid, not validation; *Check key* is the real test.

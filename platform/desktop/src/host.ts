@@ -5,15 +5,16 @@ import {mkdirSync} from 'node:fs';
 import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot,PracticeHistory,StoreAction,StoreSnapshot} from './contracts';
 import {PracticeController,PRACTICE_MODES,type PracticeMode} from './practice';
 import {GmailConnector,MemoryVault,endpointsFrom,type Vault} from './gmail';
-import type {GmailAction,GmailSnapshot,CalendarAction,CalendarSnapshot,DriveAction,DriveSnapshot,DraftsAction,DraftsSnapshot,DraftInput,DraftLogEntry,PhoneAction,PhoneSnapshot,PhoneStatus} from './contracts';
+import type {GmailAction,GmailSnapshot,CalendarAction,CalendarSnapshot,DriveAction,DriveSnapshot,DraftsAction,DraftsSnapshot,DraftInput,DraftLogEntry,PhoneAction,PhoneSnapshot,PhoneStatus,ApiAction,ApiSnapshot,ApiUsageEntry} from './contracts';
 import {CalendarConnector} from './calendar';
 import {DriveConnector} from './drive';
 import {DraftsConnector} from './drafts';
 import {PhoneServer} from './phone';
+import {ApiBilling} from './billing';
 import {deriveToday} from './today';
 import {apisFrom} from './google';
 /** Each Google capability has its own grant and vault file. */
-export type VaultFor=(provider:'calendar'|'drive'|'drafts'|'phone')=>Vault;
+export type VaultFor=(provider:'calendar'|'drive'|'drafts'|'phone'|'anthropic-api')=>Vault;
 export class Host {
  private locked=false;
  private runtimeChild:ChildProcess|null=null;
@@ -26,6 +27,7 @@ export class Host {
  private driveConnector:DriveConnector|null=null;
  private draftsConnector:DraftsConnector|null=null;
  private phoneServer:PhoneServer|null=null;
+ private apiBilling:ApiBilling|null=null;
  /** What the store's startup check found. In 'newer' mode only store operations run. */
  private storeHealth:StoreSnapshot;
  constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python',private gmailVault:Vault=new MemoryVault(),private openExternal:(url:string)=>Promise<void>=async()=>{throw Error('GMAIL_BROWSER_UNAVAILABLE')},private vaultFor:VaultFor=()=>new MemoryVault()){
@@ -168,6 +170,20 @@ export class Host {
   if(action==='revoke')return p.revoke(String(arg));
   if(action==='reset')return p.reset();
   throw Error('INVALID_REQUEST');
+ }
+ /** Opt-in API key and metering (P11). The test base URL must be loopback. */
+ private billingHost():ApiBilling{
+  const base=process.env.DESK_ANTHROPIC_BASE_URL;
+  if(base&&!/^http:\/\/127\.0\.0\.1:\d+$/.test(base))throw Error('API_CONFIG_INVALID');
+  return this.apiBilling??=new ApiBilling({vault:this.vaultFor('anthropic-api'),baseURL:base||undefined,
+   record:(entry)=>{this.call({op:'api.record',...entry})},
+   month:()=>this.call({op:'api.month'}),
+   recent:()=>(this.call({op:'api.list'}) as {usage:ApiUsageEntry[]}).usage});
+ }
+ api():ApiSnapshot{return this.billingHost().snapshot()}
+ async apiAction(action:ApiAction,arg?:string|number):Promise<ApiSnapshot>{
+  if(this.locked&&action!=='forget')throw Error('SESSION_LOCKED');
+  return this.billingHost().act(action,arg);
  }
  async closePhone():Promise<void>{await this.phoneServer?.stop()}
  draftLog():DraftLogEntry[]{return (this.call({op:'drafts.list'}) as {drafts:DraftLogEntry[]}).drafts}

@@ -12,6 +12,7 @@
     "test": "npm run build && node --test --test-concurrency=1 test/*.test.cjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.23.0",
     "react": "19.2.0",
     "react-dom": "19.2.0"
   },

@@ -232,3 +232,17 @@ def test_draft_log_holds_metadata_only(tmp_path):
             with pytest.raises(ValueError, match='INVALID_DRAFT_RECORD'):
                 j.drafts(db, {**entry, 'id': str(uuid.uuid4()), **bad})
         assert j.drafts(db, {'op': 'drafts.list'})['drafts'][0].keys() == {'stamp', 'fp', 'recipients', 'outcome'}
+
+
+def test_api_usage_metering_and_month_total(tmp_path):
+    path = tmp_path / 'desk.sqlite3'
+    with closing(j.connect(path)) as db:
+        row = {'op': 'api.record', 'model': 'claude-opus-5-5', 'input': 20, 'write5m': 0, 'write1h': 0, 'cacheRead': 0,
+               'output': 12, 'usd': 0.00032, 'outcome': 'end_turn', 'prices': '2026-12-21'}
+        j.api(db, row)
+        j.api(db, {**row, 'model': 'claude-x-9', 'usd': None})
+        assert j.api(db, {'op': 'api.month'}) == {'usd': 0.00032, 'unpriced': 1}
+        assert [r['usd'] for r in j.api(db, {'op': 'api.list'})['usage']] == [None, 0.00032]
+        for bad in ({'input': -1}, {'output': '12'}, {'usd': 5000}, {'model': 'sk-ant-secret key'}, {'outcome': 'Sent!'}, {'prices': 'today'}):
+            with pytest.raises(ValueError, match='INVALID_API_RECORD'):
+                j.api(db, {**row, **bad})
