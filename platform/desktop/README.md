@@ -1,4 +1,4 @@
-# The Desk local shell · P1–P9
+# The Desk local shell · P1–P10
 
 P1 implements a local Electron shell with a fake runtime and a durable SQLite event journal. Start, advance, pause, resume and cancel a practice run. Reload history replays journal events. There are no provider calls, connector operations or external application writes in this phase.
 
@@ -374,3 +374,47 @@ Optional, and off without `DESK_GOOGLE_CLIENT_ID`. **The Desk never sends mail.*
 - Plain text only: no attachments, no HTML, no CC or BCC, and no reply threading (`threadId`, `In-Reply-To`).
 - The Desk does not write the message. No AI drafting is wired in; the person writes or pastes it.
 - The candidate's guardrails (`email_send`, `follow_up`) are not consulted. Creating a draft is not sending, and sending stays with the person in Gmail.
+
+## P10 phone view (Later · mobile pairing)
+
+Optional and **off by default**. When the person turns it on (**Connections → Phone view**), their own phone on the same Wi-Fi can open a **read-only** status page: Today's list, by kind and title.
+
+- **The phone can do nothing:** no approval, start, stop, send or connect. Approvals stay on the computer.
+- **Nothing private reaches the phone:** no provider credentials, no item details, no message text.
+- **While the Desk is locked**, the page shows only "The Desk is locked".
+
+**Transport:**
+
+- HTTPS (TLS 1.2 or later) on one **private** IPv4 address of this computer (10/8, 172.16/12 or 192.168/16) and a random port. It is never bound to a public address.
+- The certificate is self-signed (ECDSA P-256, `src/x509.ts`), with the address as its IP SAN. It is kept with the devices in the OS vault (`connections/local.phone.vault`).
+- The phone's browser will warn that the certificate is not trusted. The Desk shows the certificate's **SHA-256 fingerprint**, and the person continues only if the phone shows the same.
+- The server answers only its own `Host` (anything else gets 421, which blocks DNS rebinding). Responses carry `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'`, `no-store` and `nosniff`. The page has no scripts.
+
+**Pairing and sessions:**
+
+- **Pair a phone** shows a 10-character one-time code (an alphabet of 31 characters, about 49 bits). It is valid for 5 minutes and for 5 tries in total, after which it is burned. It works only once.
+- Pairing is a same-origin form POST (`Origin` is checked).
+- The phone receives a random 256-bit token in an `HttpOnly; Secure; SameSite=Strict` cookie. The Desk stores only its SHA-256.
+- At most 5 devices. Each expires after 30 days, can be **removed** in the Desk, and can unpair itself from the page.
+- **Forget all phones** deletes the devices and the certificate; the next start makes a new certificate.
+- Restarting the app keeps both. Quitting stops the server.
+
+**Verification:**
+
+- `test/phone.test.cjs`, with a real TLS client pinned to the certificate:
+  - the fingerprint shown matches; unpinned clients and plain HTTP fail
+  - wrong `Host`; missing or foreign `Origin`
+  - a one-use code; five wrong tries burn it; expiry
+  - the cookie flags; the token is never stored
+  - titles are escaped; the locked page; no action endpoints
+  - the 5-device cap, revocation, self-unpair, restart, 30-day expiry, an oversized body, reset
+- `test/phone-ui.test.cjs`: the whole flow from the window. The test "phone" compares the peer certificate with the fingerprint the Desk displays, pairs with the displayed code, reads Today, sees "locked" during a screen lock, and loses access when removed or when the view is turned off.
+
+**Limits:**
+
+- Tested on loopback only (`DESK_PHONE_BIND=127.0.0.1`), not with a real phone on Wi-Fi.
+- Windows asks for firewall permission the first time.
+- Trust depends on the person comparing the fingerprint. A person who clicks through without comparing is exposed to an active attacker on the same network during pairing.
+- No QR code; the address and code are typed.
+- The phone page refreshes every 30 seconds; there is no push.
+- Single-user; a guest network that isolates clients blocks it.

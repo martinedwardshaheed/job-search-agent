@@ -178,3 +178,5 @@ time { color: var(--muted); font-size: .8rem; }
 .approval dt { font-weight: 600; }
 .approval dd { margin: 0; overflow-wrap: anywhere; }
 .draft-body { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; padding: 0.6rem; border: 1px solid var(--line, #c9ced8); border-radius: 6px; font: inherit; }
+.fingerprint { font-size: 0.8rem; overflow-wrap: anywhere; }
+.pair-code { font-size: 1.4rem; letter-spacing: 0.12em; font-family: ui-monospace, monospace; }
