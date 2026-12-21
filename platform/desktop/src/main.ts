@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, shell, type
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CalendarAction, CommandType, GmailAction, PracticeAction, Provider, RuntimeAction, StoreAction } from './contracts';
+import type { CalendarAction, CommandType, DriveAction, GmailAction, PracticeAction, Provider, RuntimeAction, StoreAction } from './contracts';
 import { MemoryVault } from './gmail';
 import { Host } from './host';
 import { SafeStorageVault } from './vault';
@@ -14,6 +14,8 @@ const PRACTICE_ACTIONS: ReadonlySet<string> = new Set<PracticeAction>(['start', 
 const FINGERPRINT = /^[0-9a-f]{64}$/i;
 const BACKUP_NAME = /^desk-(daily|manual|pre-update)-v[0-9]{1,3}-[0-9]{8}T[0-9]{12}Z\.sqlite3$/;
 const CALENDAR_ACTIONS: ReadonlySet<string> = new Set<CalendarAction>(['connect', 'cancel', 'read', 'disconnect', 'revoke']);
+const DRIVE_ID = /^[A-Za-z0-9_-]{10,128}$/;
+const DRIVE_PLAIN: ReadonlySet<string> = new Set<DriveAction>(['connect', 'cancel', 'list', 'disconnect', 'revoke']);
 const GMAIL_ACTIONS: ReadonlySet<string> = new Set<GmailAction>(['connect', 'cancel', 'read', 'disconnect', 'revoke']);
 const indexPath = join(__dirname, 'index.html');
 const indexUrl = pathToFileURL(indexPath).href;
@@ -101,6 +103,14 @@ function registerIpc(): void {
     const [action] = args;
     if (args.length !== 1 || typeof action !== 'string' || !CALENDAR_ACTIONS.has(action)) invalid();
     return desk.calendarAction(action as CalendarAction);
+  });
+  handle('desk:drive', (desk, args) => (args.length === 0 ? desk.drive() : invalid()));
+  handle('desk:driveAction', (desk, args) => {
+    const [action, arg] = args;
+    if (args.length === 1 && typeof action === 'string' && DRIVE_PLAIN.has(action)) return desk.driveAction(action as DriveAction);
+    if (args.length === 2 && action === 'upload' && typeof arg === 'string' && BACKUP_NAME.test(arg)) return desk.driveAction('upload', arg);
+    if (args.length === 2 && action === 'download' && typeof arg === 'string' && DRIVE_ID.test(arg)) return desk.driveAction('download', arg);
+    return invalid();
   });
   handle('desk:gmail', (desk, args) => (args.length === 0 ? desk.gmail() : invalid()));
   handle('desk:gmailAction', (desk, args) => {

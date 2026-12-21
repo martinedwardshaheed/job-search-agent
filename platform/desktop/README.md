@@ -1,4 +1,4 @@
-# The Desk local shell · P1–P7
+# The Desk local shell · P1–P8
 
 P1 implements a local Electron shell with a fake runtime and a durable SQLite event journal. Start, advance, pause, resume and cancel a practice run. Reload history replays journal events. There are no provider calls, connector operations or external application writes in this phase.
 
@@ -309,3 +309,34 @@ Optional, and off without `DESK_GOOGLE_CLIENT_ID`. It has its own consent, separ
 - Matching is by title words (English).
 - Event times are shown as Google returns them, converted to local time.
 - No reminders or notifications.
+
+## P8 Drive copies of backups (Later · Drive)
+
+Optional, and off without `DESK_GOOGLE_CLIENT_ID`. It has its own consent for exactly one scope, `drive.file`: Google lets The Desk see and change only files it created, never the person's other Drive files. It has its own vault file, `connections/local.drive.vault`.
+
+**What it does** (every action is a button the person presses; nothing runs in the background):
+
+- **Copy to Drive:** uploads one local backup (`desk-…sqlite3`, at most 50 MB, SQLite header checked) into a "The Desk backups" folder the app creates and tags with `appProperties`. Drive's returned MD5 must match the bytes sent, or the copy counts as missing (`DRIVE_UPLOAD_UNVERIFIED`).
+- **List Drive copies:** only tagged files whose names match the backup pattern are offered.
+- **Download to this computer:** only a copy from the last listing. The bytes must match Drive's MD5. The store (`store.import`) then keeps the file only if SQLite's integrity check passes and the format matches the name. Otherwise the file is removed (`BACKUP_UNUSABLE`). An existing local backup is never overwritten.
+- **Restore on a new computer:** restore is now also allowed when the local records have **no runs at all** (`store.empty`), because then nothing can be lost. Records with runs still restore only in the P6 "newer format" case. The replaced file is always kept beside it.
+
+**No delete, update, share or trash path exists.** IPC `desk:driveAction` accepts `upload` only with a backup name and `download` only with a Drive id.
+
+**Verification:**
+
+- `test/drive.test.cjs` and `tests/test_desk_journal.py::test_empty_flag_and_import_of_a_downloaded_backup`:
+  - the scope; folder reuse; the decoy file ignored
+  - path-traversal names refused
+  - checksum mismatches on upload and download
+  - a corrupt or mislabelled download removed
+  - deny and partial grant
+- `test/drive-ui.test.cjs`: computer A copies a backup with a closed practice run to Drive. Computer B (empty) downloads and restores it, sees the run on Jobs, and then can no longer restore over it.
+
+**Limits:**
+
+- Tested against the loopback fake only; a real-Drive smoke test is still needed.
+- **Backups are not encrypted by The Desk before upload.** They are protected only by the person's Google account. The PR states this for review.
+- Copies are never pruned in Drive; the person manages them there.
+- Multipart upload only, which is why the 50 MB cap exists; there is no resumable upload.
+- The vault (Gmail, Calendar and Drive credentials) is not backed up. On a new computer the person connects again.

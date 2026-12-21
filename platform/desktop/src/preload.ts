@@ -11,6 +11,8 @@ const desk: DeskAPI = {
   storeAction: (action, name) => (name === undefined ? ipcRenderer.invoke('desk:storeAction', action) : ipcRenderer.invoke('desk:storeAction', action, name)),
   calendar: () => ipcRenderer.invoke('desk:calendar'),
   calendarAction: (action) => ipcRenderer.invoke('desk:calendarAction', action),
+  drive: () => ipcRenderer.invoke('desk:drive'),
+  driveAction: (action, arg) => (arg === undefined ? ipcRenderer.invoke('desk:driveAction', action) : ipcRenderer.invoke('desk:driveAction', action, arg)),
   gmail: () => ipcRenderer.invoke('desk:gmail'),
   gmailAction: (action) => ipcRenderer.invoke('desk:gmailAction', action),
   practiceHistory: () => ipcRenderer.invoke('desk:practiceHistory'),

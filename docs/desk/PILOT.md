@@ -93,3 +93,7 @@ Real submissions from the Desk are **not enabled** and must not be enabled befor
 - [ ] Explicit written sign-off recorded by the developer (name and date): ____________________
 
 Automated evidence for most of these items is in `platform/desktop/test/` and `tests/test_desk_*.py`. A ticked box still means a person checked it.
+
+## Moving to a new computer (P8, optional)
+
+If Drive copies are connected, choose *Copy to Drive* for a recent backup on the old computer. On the new computer, install The Desk and open **Activity**. Connect Drive, choose *Download to this computer*, then *Restore…* on that backup. Restore is offered only while the new records have no runs, so nothing is lost. Connect Gmail, Calendar and Drive again: credentials are never copied.

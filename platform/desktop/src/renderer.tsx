@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CalendarAction, CalendarSnapshot, CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
+import type { CalendarAction, CalendarSnapshot, CommandType, DeskAPI, DriveAction, DriveSnapshot, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
 import { decisionHistory, deriveToday, eventDetail, eventSubject, unsettled, type Screen, type TodayItem } from './today';
 import { formatWhen } from './when';
 
@@ -706,6 +706,8 @@ function Backups({ store, setStore, locked }: { store: StoreSnapshot | null; set
   const [confirm, setConfirm] = useState<string | null>(null);
   if (!store) return null;
   const newer = store.status === 'newer';
+  // Restore is offered only where it loses nothing: records this build cannot open, or records with no runs.
+  const restorable = newer || store.empty;
   async function act(action: 'backup' | 'restore', name?: string) {
     setBusy(true); setError('');
     try { setStore(await window.desk.storeAction(action, name)); setConfirm(null); } catch (cause) { setError(errorCode(cause)); } finally { setBusy(false); }
@@ -726,7 +728,7 @@ function Backups({ store, setStore, locked }: { store: StoreSnapshot | null; set
             return (
               <li key={b.name}>
                 <span><strong>{BACKUP_KINDS[b.kind]}</strong> · {backupTime(b.stamp)} · format {b.schema}</span>
-                {newer && usable && (confirm === b.name ? (
+                {restorable && usable && (confirm === b.name ? (
                   <span className="controls inline" role="group" aria-label="Confirm restore">
                     <button className="primary" disabled={busy || locked} onClick={() => void act('restore', b.name)}>Yes, restore this backup</button>
                     <button disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
@@ -737,13 +739,97 @@ function Backups({ store, setStore, locked }: { store: StoreSnapshot | null; set
           })}
         </ul>
       )}
-      {newer && confirm && <p className="alert" role="status">Restoring uses this backup instead of the newer records. The newer records are kept beside it, not deleted, but this version will not show anything recorded after the backup.</p>}
+      {restorable && confirm && <p className="alert" role="status">{newer ? 'Restoring uses this backup instead of the newer records. The newer records are kept beside it, not deleted, but this version will not show anything recorded after the backup.' : 'These records have no runs yet, so restoring this backup loses nothing. The current file is kept beside it.'}</p>}
       <div className="controls">
         <button disabled={busy || locked || newer} onClick={() => void act('backup')}>Back up now</button>
       </div>
     </section>
   );
 }
+
+const DRIVE_STATUS: Record<DriveSnapshot['status'], string> = {
+  not_configured: 'Not configured', disconnected: 'Not connected', connecting: 'Waiting for Google…', saved: 'Saved (checks on next use)',
+  connected: 'Connected · Desk files only', reconnect: 'Reconnect needed',
+};
+const DRIVE_NOTES: Record<string, string> = {
+  DRIVE_NOT_CONFIGURED: 'This installation has no Google OAuth client configured, so Drive copies stay off.',
+  DRIVE_CONSENT_DENIED: 'Access was not granted in Google. Nothing was saved.',
+  DRIVE_SCOPE_DENIED: 'Google did not grant access to files The Desk creates. Nothing was saved.',
+  DRIVE_RECONNECT_REQUIRED: 'Google no longer accepts the saved access. Connect again to resume.',
+  DRIVE_UPLOAD_UNVERIFIED: 'Drive did not confirm the same bytes were stored. Treat that copy as missing and try again.',
+  DRIVE_DOWNLOAD_UNVERIFIED: 'The downloaded copy did not match Drive’s checksum, so it was not kept.',
+  BACKUP_UNUSABLE: 'The downloaded copy is not an intact backup of the stated format, so it was not kept.',
+  BACKUP_EXISTS: 'This backup is already on this computer.',
+  DRIVE_ALREADY_COPIED: 'This backup is already in Drive.',
+  DRIVE_VAULT_UNAVAILABLE: 'No OS secret store is available to keep the Drive credential safely.',
+};
+
+function DriveCopies({ store, locked, onStore }: { store: StoreSnapshot | null; locked: boolean; onStore: () => void }) {
+  const [state, setState] = useState<DriveSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    try { setState(await window.desk.drive()); } catch (cause) { setError(errorCode(cause)); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  async function act(action: DriveAction, arg?: string) {
+    if (busy && action !== 'cancel') return;
+    if (action !== 'cancel') setBusy(true);
+    setError('');
+    try { setState(await window.desk.driveAction(action, arg)); if (action === 'download') onStore(); }
+    catch (cause) { setError(errorCode(cause)); await load(); } finally { if (action !== 'cancel') setBusy(false); }
+  }
+  const status = state?.status ?? 'disconnected';
+  const linked = ['connected', 'saved'].includes(status);
+  const usable = state !== null && !locked && status !== 'not_configured';
+  const code = error || state?.lastError || '';
+  const inDrive = new Set((state?.files ?? []).map((f) => f.name));
+  const local = new Set((store?.backups ?? []).map((b) => b.name));
+  return (
+    <section className="card drive" aria-labelledby="drive-title" aria-busy={busy}>
+      <div className="heading">
+        <h3 id="drive-title">Google Drive copies</h3>
+        <span className={`status ${status === 'connected' ? 'connected' : status === 'reconnect' ? 'error' : ''}`} role="status">{state ? DRIVE_STATUS[status] : 'Loading…'}</span>
+      </div>
+      <p className="muted">Optional. Keeps copies of The Desk’s backups in a “The Desk backups” folder in your Drive. Google lets The Desk see only files it created, never your other files. Nothing is copied until you press a button, and nothing is deleted in Drive.</p>
+      {code && <p className="failure" role="alert">{DRIVE_NOTES[code] ?? 'The Drive request could not be completed.'} Error code: {code}</p>}
+      {state?.done && <p className="success" role="status">Done: {state.done}.</p>}
+      <div className="controls" role="group" aria-label="Drive controls">
+        {status === 'connecting' ? <button onClick={() => void act('cancel')}>Cancel sign-in</button> : (
+          <button className="primary" disabled={!usable || busy || linked} onClick={() => void act('connect')}>{status === 'reconnect' ? 'Reconnect Drive' : 'Connect Drive'}</button>
+        )}
+        <button disabled={!usable || busy || !linked} onClick={() => void act('list')}>List Drive copies</button>
+        <button className="cancel" disabled={state === null || busy || !['connected', 'saved', 'reconnect'].includes(status)} onClick={() => void act('disconnect')}>Disconnect</button>
+        <button className="cancel" disabled={state === null || busy || !linked} onClick={() => void act('revoke')}>Disconnect and revoke access</button>
+      </div>
+      {linked && state?.files && store && (
+        <>
+          <h4>Copy a backup to Drive</h4>
+          <ul className="backups" aria-label="Backups to copy">
+            {store.backups.map((b) => (
+              <li key={b.name}>
+                <span>{BACKUP_KINDS[b.kind]} · {backupTime(b.stamp)}</span>
+                {inDrive.has(b.name) ? <span className="muted">In Drive</span> : <button disabled={busy || locked || store.status === 'newer'} onClick={() => void act('upload', b.name)}>Copy to Drive</button>}
+              </li>
+            ))}
+          </ul>
+          <h4>In Drive</h4>
+          {state.files.length === 0 ? <p className="muted">No copies in Drive yet.</p> : (
+            <ul className="backups" aria-label="Drive copies">
+              {state.files.map((f) => (
+                <li key={f.id}>
+                  <span>{BACKUP_KINDS[f.kind]} · {backupTime(BACKUP_STAMP.exec(f.name)?.[1] ?? '')} · format {f.schema}</span>
+                  {local.has(f.name) ? <span className="muted">On this computer</span> : <button disabled={busy || locked} onClick={() => void act('download', f.id)}>Download to this computer</button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+const BACKUP_STAMP = /-([0-9]{8}T[0-9]{12}Z)\.sqlite3$/;
 
 function Activity({ snapshot, apply, refresh, locked }: { snapshot: Snapshot | null; apply: (next: Snapshot) => void; refresh: () => Promise<void>; locked: boolean }) {
   const [events, setEvents] = useState<JournalEvent[]>([]);
@@ -981,6 +1067,7 @@ function App() {
           <section className="screen" hidden={screen !== 'activity'} aria-labelledby="screen-activity-title">
             {title('activity', 'Activity')}
             <Backups store={store} setStore={restored} locked={locked} />
+            <DriveCopies store={store} locked={locked} onStore={() => void loadStore()} />
             <Activity snapshot={snapshot} apply={setSnapshot} refresh={refresh} locked={locked} />
           </section>
           </div>
