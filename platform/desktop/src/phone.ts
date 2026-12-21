@@ -15,6 +15,7 @@ import os from 'node:os';
 import type { PhoneDevice, PhoneSnapshot, PhoneStatus } from './contracts';
 import type { Vault } from './gmail';
 import { selfSigned, stillValid, type SelfSigned } from './x509';
+import { formatTime } from './when';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // no 0/O, 1/I/L
 const CODE_MS = 5 * 60 * 1000, CODE_TRIES = 5, MAX_DEVICES = 5, DEVICE_DAYS = 30, BODY_LIMIT = 2048;
@@ -224,7 +225,7 @@ ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
     if (st.locked) return page('The Desk', `<h1>The Desk is locked</h1><p class="muted">Unlock it on the computer to see today's status here.</p>`, true);
     const items = st.items.length ? `<ul>${st.items.map((i) => `<li><b>${esc(KIND[i.kind] ?? i.kind)}</b>${esc(i.title)}</li>`).join('')}</ul>`
       : '<p>Nothing needs you right now.</p>';
-    return page('The Desk', `<h1>Today</h1><p class="muted">Read only · updated ${esc(new Date(st.updated).toLocaleTimeString('en-GB'))} · refreshes every 30 s.
+    return page('The Desk', `<h1>Today</h1><p class="muted">Read only · updated ${esc(formatTime(st.updated))} · refreshes every 30 s.
 Decisions and approvals happen only on the computer.</p>${items}
 <form class="forget" method="post" action="/forget"><button type="submit">Unpair this phone</button></form>`, true);
   }

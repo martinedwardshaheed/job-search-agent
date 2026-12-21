@@ -30,6 +30,7 @@ test('API billing UI: the key goes in once, nothing is paid without a cap and a 
   assert.equal(f.calls.filter(c=>c.path==='/v1/messages').length,0,'paid before confirmation');
   await card.getByRole('button',{name:'Yes, make one paid call'}).click();
   const table=card.getByRole('table',{name:'Metered calls'});await table.waitFor(LONG);
+  assert.match(await table.locator('tbody td').first().innerText(),/^\d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} \S+$/);
   assert.match(await table.innerText(),/claude-opus-5-5\s+20\s+0\s+0\s+12\s+\$0\.000320/);
   assert.equal(f.calls.filter(c=>c.path==='/v1/messages').length,1);
   const db=fs.readFileSync(path.join(dir,'desk.sqlite3'));

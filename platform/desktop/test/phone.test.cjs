@@ -55,6 +55,7 @@ test('TLS only, pinned by the fingerprint shown; pairing is one-time and needs s
   assert.equal((await t.pair(code)).status,403,'one use');
   r=await t.req('GET','/',{cookie:`desk_device=${token}`});
   assert.match(r.body,/Interview: &#60;b&#62;Fabrikam&#60;\/b&#62;/,'titles are escaped');
+  assert.match(r.body,/updated \d{2}:\d{2} \S+ · refreshes/,'the update time names its zone');
   assert.match(r.body,/A Gmail draft is waiting/);
   assert.doesNotMatch(r.body,/approve|<form[^>]*action="\/(?!forget)/i,'no actions on the phone');
   t.lock(true);
