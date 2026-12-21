@@ -1,7 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
-import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem } from './today';
+import type { CalendarAction, CalendarSnapshot, CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
+import { decisionHistory, deriveToday, eventDetail, eventSubject, unsettled, type Screen, type TodayItem } from './today';
 import { formatWhen } from './when';
 
 declare global {
@@ -293,6 +293,81 @@ const PRACTICE_NOTES: Record<string, string> = {
   PRACTICE_BROWSER_UNAVAILABLE: 'The practice browser is not installed. Install the P0 Playwright Chromium.',
 };
 
+const CALENDAR_STATUS: Record<CalendarSnapshot['status'], string> = {
+  not_configured: 'Not configured', disconnected: 'Not connected', connecting: 'Waiting for Google…', saved: 'Saved (checks on next read)',
+  connected: 'Connected · read only', reconnect: 'Reconnect needed',
+};
+const CALENDAR_NOTES: Record<string, string> = {
+  CALENDAR_NOT_CONFIGURED: 'This installation has no Google OAuth client configured, so Calendar stays off.',
+  CALENDAR_CONSENT_DENIED: 'Access was not granted in Google. Nothing was saved.',
+  CALENDAR_CONSENT_EXPIRED: 'The sign-in request expired before Google returned. Nothing was saved.',
+  CALENDAR_SCOPE_DENIED: 'Google did not grant read access to calendar events. Nothing was saved.',
+  CALENDAR_RECONNECT_REQUIRED: 'Google no longer accepts the saved access. Connect again to resume.',
+  CALENDAR_VAULT_UNAVAILABLE: 'No OS secret store is available to keep the Calendar credential safely.',
+  CALENDAR_THROTTLED: 'Google asked us to slow down. Try again later; nothing is retried in the background.',
+  CALENDAR_REVOKE_FAILED: 'Disconnected here, but Google could not confirm the revocation. You can remove access in your Google Account.',
+};
+const EVENT_KINDS: Record<CalendarEvent['kind'], string> = { interview: 'Interview', assessment: 'Assessment', recruiter_call: 'Recruiter call' };
+
+function Calendar({ locked, onState }: { locked: boolean; onState?: (next: CalendarSnapshot) => void }) {
+  const [state, setState] = useState<CalendarSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    try { setState(await window.desk.calendar()); } catch (cause) { setError(errorCode(cause)); }
+  }, []);
+  useEffect(() => {
+    void load();
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [load]);
+  useEffect(() => { if (state) onState?.(state); }, [state, onState]);
+  async function act(action: CalendarAction) {
+    if (busy && action !== 'cancel') return;
+    if (action !== 'cancel') setBusy(true);
+    setError('');
+    try { setState(await window.desk.calendarAction(action)); } catch (cause) { setError(errorCode(cause)); await load(); } finally { if (action !== 'cancel') setBusy(false); }
+  }
+  const status = state?.status ?? 'disconnected';
+  const usable = state !== null && !locked && status !== 'not_configured';
+  const code = error || state?.lastError || '';
+  const linked = ['connected', 'saved'].includes(status);
+  return (
+    <section className="card calendar" aria-labelledby="calendar-title" aria-busy={busy}>
+      <div className="heading">
+        <h3 id="calendar-title">Calendar · read only</h3>
+        <span className={`status ${status === 'connected' ? 'connected' : status === 'reconnect' ? 'error' : ''}`} role="status">{state ? CALENDAR_STATUS[status] : 'Loading…'}</span>
+      </div>
+      <p className="muted">Optional. Reads your primary calendar for the next 14 days and keeps only interviews, assessments and recruiter calls, by title, on this computer. Descriptions, guests and meeting links are not read into The Desk. It cannot add, change, accept or decline events.</p>
+      {code && <p className="failure" role="alert">{CALENDAR_NOTES[code] ?? 'The Calendar request could not be completed.'} Error code: {code}</p>}
+      <div className="controls" role="group" aria-label="Calendar controls">
+        {status === 'connecting' ? <button onClick={() => void act('cancel')}>Cancel sign-in</button> : (
+          <button className="primary" disabled={!usable || busy || linked} onClick={() => void act('connect')}>{status === 'reconnect' ? 'Reconnect Calendar' : 'Connect Calendar'}</button>
+        )}
+        <button disabled={!usable || busy || !linked} onClick={() => void act('read')}>Read upcoming events</button>
+        <button className="cancel" disabled={state === null || busy || !['connected', 'saved', 'reconnect'].includes(status)} onClick={() => void act('disconnect')}>Disconnect</button>
+        <button className="cancel" disabled={state === null || busy || !linked} onClick={() => void act('revoke')}>Disconnect and revoke access</button>
+      </div>
+      {state?.events && (
+        state.events.length === 0 ? <p className="muted">No interviews, assessments or recruiter calls in the next 14 days{state.otherEvents ? ` (${state.otherEvents} other events not shown)` : ''}.</p> : (
+          <>
+            <ul className="inbox" aria-label="Upcoming job events">
+              {state.events.map((event) => (
+                <li key={event.id}>
+                  <strong>{EVENT_KINDS[event.kind]}</strong>{eventSubject(event) ? ` · ${eventSubject(event)}` : ''}
+                  <div className="muted">{eventDetail(event)}</div>
+                </li>
+              ))}
+            </ul>
+            {state.otherEvents > 0 && <p className="muted">{state.otherEvents} other {state.otherEvents === 1 ? 'event is' : 'events are'} not shown.</p>}
+          </>
+        )
+      )}
+    </section>
+  );
+}
+
 function Practice({ locked, onState }: { locked: boolean; onState?: (next: PracticeSnapshot) => void }) {
   const [state, setState] = useState<PracticeSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
@@ -467,7 +542,7 @@ const SCREENS: { id: Screen; label: string }[] = [
 ];
 const SCREEN_IDS = new Set<string>(SCREENS.map((screen) => screen.id));
 const KIND_LABELS: Record<TodayItem['kind'], string> = {
-  deadline: 'Deadline', decision: 'Decision', security_check: 'Needs you', recovery: 'Recovery', stopped: 'Stopped', connection: 'Connection', warning: 'Warning',
+  deadline: 'Deadline', event: 'Event', decision: 'Decision', security_check: 'Needs you', recovery: 'Recovery', stopped: 'Stopped', connection: 'Connection', warning: 'Warning',
 };
 const RUN_STATUS: Record<PracticeRecord['status'], string> = {
   active: 'In progress', closed: 'Closed without submitting', reconciliation: 'Outcome unknown: needs reconciliation', resolved: 'Settled', abandoned: 'Interrupted before submitting',
@@ -781,6 +856,7 @@ function App() {
   const [history, setHistory] = useState<PracticeHistory | null>(null);
   const [historyError, setHistoryError] = useState('');
   const [gmail, setGmail] = useState<GmailSnapshot | null>(null);
+  const [calendar, setCalendar] = useState<CalendarSnapshot | null>(null);
   const [runtimes, setRuntimes] = useState<RuntimeSnapshot | null>(null);
   const [store, setStore] = useState<StoreSnapshot | null>(null);
   // Bumped after a restore: every screen remounts and reads the restored records.
@@ -801,7 +877,7 @@ function App() {
   const restored = useCallback((next: StoreSnapshot) => {
     setStore(next);
     if (next.status === 'restored') {
-      setPractice(null); setRuntimes(null); setGmail(null);
+      setPractice(null); setRuntimes(null); setGmail(null); setCalendar(null);
       setGeneration((g) => g + 1);
       void refresh(); void loadHistory();
     }
@@ -835,7 +911,7 @@ function App() {
   }, []);
 
   const locked = snapshot?.locked ?? false;
-  const items = deriveToday(practice, history, gmail, runtimes);
+  const items = deriveToday(practice, history, gmail, runtimes, calendar);
   const counts: Partial<Record<Screen, string>> = {
     today: items.length ? String(items.length) : '',
     decisions: practice?.pending ? '1' : '',
@@ -895,6 +971,7 @@ function App() {
           <section className="screen" hidden={screen !== 'inbox'} aria-labelledby="screen-inbox-title">
             {title('inbox', 'Inbox')}
             <Gmail locked={locked} onState={setGmail} />
+            <Calendar locked={locked} onState={setCalendar} />
           </section>
           <section className="screen" hidden={screen !== 'connections'} aria-labelledby="screen-connections-title">
             {title('connections', 'Connections')}

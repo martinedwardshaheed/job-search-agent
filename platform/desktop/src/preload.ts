@@ -9,6 +9,8 @@ const desk: DeskAPI = {
   runtime: (action, provider) => ipcRenderer.invoke('desk:runtime', action, provider),
   store: () => ipcRenderer.invoke('desk:store'),
   storeAction: (action, name) => (name === undefined ? ipcRenderer.invoke('desk:storeAction', action) : ipcRenderer.invoke('desk:storeAction', action, name)),
+  calendar: () => ipcRenderer.invoke('desk:calendar'),
+  calendarAction: (action) => ipcRenderer.invoke('desk:calendarAction', action),
   gmail: () => ipcRenderer.invoke('desk:gmail'),
   gmailAction: (action) => ipcRenderer.invoke('desk:gmailAction', action),
   practiceHistory: () => ipcRenderer.invoke('desk:practiceHistory'),

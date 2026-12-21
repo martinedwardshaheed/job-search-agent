@@ -169,3 +169,4 @@ time { color: var(--muted); font-size: .8rem; }
   .controls button { flex: 1 1 130px; }
   .history time, .jobs summary time, .journal time { margin-left: 0; }
 }
+.item.event { border-left-color: var(--teal); }

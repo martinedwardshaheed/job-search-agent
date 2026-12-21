@@ -5,7 +5,11 @@ import {mkdirSync} from 'node:fs';
 import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot,PracticeHistory,StoreAction,StoreSnapshot} from './contracts';
 import {PracticeController,PRACTICE_MODES,type PracticeMode} from './practice';
 import {GmailConnector,MemoryVault,endpointsFrom,type Vault} from './gmail';
-import type {GmailAction,GmailSnapshot} from './contracts';
+import type {GmailAction,GmailSnapshot,CalendarAction,CalendarSnapshot} from './contracts';
+import {CalendarConnector} from './calendar';
+import {apisFrom} from './google';
+/** Each Google capability has its own grant and vault file. */
+export type VaultFor=(provider:'calendar'|'drive')=>Vault;
 export class Host {
  private locked=false;
  private runtimeChild:ChildProcess|null=null;
@@ -14,9 +18,10 @@ export class Host {
  private worker=path.resolve(__dirname,'../../persistence/journal.py');
  private practiceController:PracticeController|null=null;
  private gmailConnector:GmailConnector|null=null;
+ private calendarConnector:CalendarConnector|null=null;
  /** What the store's startup check found. In 'newer' mode only store operations run. */
  private storeHealth:StoreSnapshot;
- constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python',private gmailVault:Vault=new MemoryVault(),private openExternal:(url:string)=>Promise<void>=async()=>{throw Error('GMAIL_BROWSER_UNAVAILABLE')}){
+ constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python',private gmailVault:Vault=new MemoryVault(),private openExternal:(url:string)=>Promise<void>=async()=>{throw Error('GMAIL_BROWSER_UNAVAILABLE')},private vaultFor:VaultFor=()=>new MemoryVault()){
   mkdirSync(path.dirname(databasePath),{recursive:true});
   this.storeHealth=this.call({op:'store.startup'});
   if(this.storeHealth.status!=='newer')this.reopen();
@@ -92,7 +97,22 @@ export class Host {
   if(this.locked&&!['cancel','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
   return this.gmailHost().act(action);
  }
- cancelGmail():void{this.gmailConnector?.cancel()}
+ cancelGmail():void{this.gmailConnector?.cancel();this.calendarConnector?.cancel()}
+ /** Read-only Calendar (P7): same client ID, its own consent and vault file. */
+ private calendarHost():CalendarConnector{
+  if(!this.calendarConnector){
+   const apis=apisFrom(process.env.DESK_GOOGLE_ENDPOINTS);
+   this.calendarConnector=new CalendarConnector({clientId:process.env.DESK_GOOGLE_CLIENT_ID||null,clientSecret:process.env.DESK_GOOGLE_CLIENT_SECRET||null,
+    endpoints:{auth:apis.auth,token:apis.token,revoke:apis.revoke,calendar:apis.calendar},vault:this.vaultFor('calendar'),
+    open:(url)=>{if(!url.startsWith(apis.auth+'?'))throw Error('CALENDAR_CONFIG_INVALID');return this.openExternal(url)}});
+  }
+  return this.calendarConnector;
+ }
+ calendar():CalendarSnapshot{return this.calendarHost().snapshot()}
+ async calendarAction(action:CalendarAction):Promise<CalendarSnapshot>{
+  if(this.locked&&!['cancel','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
+  return this.calendarHost().act(action);
+ }
  async practiceState():Promise<PracticeSnapshot>{return this.practiceHost().snapshot()}
  practiceHistory():PracticeHistory{return this.call({op:'practice.list'})}
  /** Named commands from the Desk window only. Approve carries the full fingerprint the person saw. */
