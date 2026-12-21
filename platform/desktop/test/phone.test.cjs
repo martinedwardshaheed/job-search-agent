@@ -40,12 +40,13 @@ test('TLS only, pinned by the fingerprint shown; pairing is one-time and needs s
   await assert.rejects(new Promise((res,rej)=>http.get(s.url.replace('https','http'),r=>{r.resume();r.on('end',()=>rej(new Error('served over http')))}).on('error',e=>rej(new Error('refused: '+e.code)))),/refused/);
   let r=await t.req('GET','/');
   assert.equal(r.status,200);assert.match(r.body,/Pair this phone/);assert.doesNotMatch(r.body,/Fabrikam/);
-  assert.match(r.headers['content-security-policy'],/default-src 'none'/);assert.equal(r.headers['cache-control'],'no-store');
+  assert.match(r.headers['content-security-policy'],/default-src 'none'/);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['referrer-policy'],'same-origin','a browser sends its real Origin on the pairing form');
   assert.equal((await t.req('GET','/',{host:'evil.example'})).status,421);
   const code=t.p.newCode().code.value;
   assert.match(code,/^[A-HJ-NP-Z2-9]{10}$/);
   assert.equal((await t.req('POST','/pair',{body:`code=${code}`})).status,403,'no Origin');
   assert.equal((await t.req('POST','/pair',{origin:'https://evil.example',body:`code=${code}`})).status,403,'cross origin');
+  assert.equal((await t.req('POST','/pair',{origin:'null',body:`code=${code}`})).status,403,'opaque origin');
   r=await t.pair(code.toLowerCase().replace(/(.{5})/,'$1-'));
   assert.equal(r.status,303);
   assert.match(r.headers['set-cookie'][0],/; Secure; HttpOnly; SameSite=Strict/);
