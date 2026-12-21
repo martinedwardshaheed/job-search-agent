@@ -16,6 +16,8 @@ test('practice UI: upload error, CV twice, answers reviewed, handoff, fresh fina
  try{
   app=await _electron.launch({executablePath,args:[path.resolve(__dirname,'..')],env});
   const page=await app.firstWindow();await page.waitForFunction(()=>window.desk);
+  const nav=name=>page.getByRole('navigation',{name:'Desk'}).getByRole('button',{name:name});
+  await nav('Live desk').click();
   const panel=page.locator('section.practice');
   const card=panel.locator('.approval');
   const alert=panel.getByRole('alert');
@@ -24,6 +26,8 @@ test('practice UI: upload error, CV twice, answers reviewed, handoff, fresh fina
 
   await panel.getByRole('button',{name:'Start practice'}).click();
   await card.waitFor(LONG);
+  // Today and Decisions count the waiting decision; the nav says so in text, not only colour.
+  assert.match(await nav(/^Today/).innerText(),/1/);assert.match(await nav(/^Decisions/).innerText(),/1/);
   let p=await payload();
   assert.equal(p.kind,'upload');assert.equal(p.answers.full_name,'Alex Sample Rivera');
   assert.match(p.attachments[0][0],/ALEX_SAMPLE_RIVERA_CV_fabrikam_pmo_analyst\.pdf$/);assert.match(p.attachments[0][1],/^[0-9a-f]{64}$/);
@@ -76,6 +80,17 @@ test('practice UI: upload error, CV twice, answers reviewed, handoff, fresh fina
   const receipt=panel.locator('.receipt');
   await receipt.waitFor(LONG);
   assert.match(await receipt.innerText(),/MOCK-0001/);
+  // The receipt in Jobs, and a decision history with no live Approve button.
+  await nav('Jobs').click();
+  const job=page.getByRole('list',{name:'Practice applications'}).locator('li').first();
+  await job.getByText('Submitted · MOCK-0001').waitFor(LONG);
+  assert.match(await job.locator('.receipt-detail').innerText(),/MOCK-0001[\s\S]*Submitted[\s\S]*confirmation page and portal log/);
+  await nav('Decisions').click();
+  const decisions=page.locator('section.screen:not([hidden])');
+  await decisions.getByText('No decision is waiting.').waitFor(LONG);
+  assert.ok((await decisions.getByText('Approved by you').count())>=4);
+  assert.equal(await decisions.getByRole('button',{name:/Approve/}).count(),0);
+  await nav('Live desk').click();
 
   // 5. The authoritative records: one submission, two uploads, one tracker row with the receipt.
   const events=lines(log);

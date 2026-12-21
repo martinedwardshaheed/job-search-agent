@@ -1,4 +1,4 @@
-# The Desk local shell · P1–P4
+# The Desk local shell · P1–P5
 
 P1 implements a local Electron shell with a fake runtime and a durable SQLite event journal. Start, advance, pause, resume and cancel a practice run. Reload history replays journal events. There are no provider calls, connector operations or external application writes in this phase.
 
@@ -192,3 +192,54 @@ Flagged mail is shown as *possible scam or manipulation: reported only*. The tri
 ### Limits
 
 No real Google account or OAuth client was used. The tests use a loopback fake whose tool names follow Google's published Gmail MCP toolset, but whose response shapes are assumed. Google does not publish per-tool parameters on those pages. The connector reads common shapes leniently, but a smoke test against an opted-in test mailbox remains to be done before pilot use. Reading mail is not yet gated by `policy.py` `inbox_read` in `approve_every_action` mode, because the Desk does not yet run against a candidate workspace. Gmail results are not yet fed into the tracker. Drafts, sending, Calendar and Drive remain out of scope.
+
+## P5 product UI
+
+The shell is now a screen map in the *Midnight & Honey* style. Midnight navigation sits beside the content at desktop widths; on phones it becomes wrapping tabs. Every number on screen is derived from host state. There are no fixture counts.
+
+| Screen | Shows | Derived from |
+|---|---|---|
+| **Today** | Ordered queue: stated deadlines first, then the waiting decision, security check, recovery, stopped practice, connection problems and flagged mail. "Nothing needs you right now" when empty. | `today.ts` over the practice snapshot, practice history, Gmail and AI connections |
+| **Decisions** | The open decision with a link to review it, plus the history of approved, skipped and refused steps. A settled entry has no Approve button. | practice snapshot and stored practice events |
+| **Live desk** | The practice: the decision pane is wider during review, the browser pane during filling. Controls are sticky, so **Take control** stays reachable. | practice controller |
+| **Jobs** | Practice runs, newest first. Each expands to its receipt (reference, outcome, evidence, time) and timeline. A summary counts runs submitted with a receipt, not submitted and with an unknown outcome. Replies are not counted. | `practice.list` in the local store (no workspace paths) |
+| **Inbox** | P4 read-only Gmail. | Gmail connector |
+| **Connections** | Codex and Claude Code connections, plus Gmail status. | runtime worker |
+| **Activity** | The P1 demo run and its event journal, labelled as a demo. | P1 journal |
+
+A practice submission with an unknown outcome is shown on Today, in a banner on every other screen, in Jobs and in the live desk. The only action offered is **Check the portal record**. **Start practice** stays disabled until that is settled.
+
+**Accessibility:**
+
+- A skip link leads to the content.
+- Navigation uses `aria-current`, and counts are spoken as text ("1 waiting").
+- Focus moves to the new screen's heading on navigation. Each screen has one visible `h2` under one `h1`.
+- Statuses carry text labels as well as colour.
+- Palette pairs are checked at WCAG AA (4.5:1) by test.
+- Screens are held as `#today` style hashes. IPC accepts the index page only with such a lowercase screen hash.
+
+### P5 verification
+
+- `test/screens.test.cjs`:
+  - Today's queue order, counts and de-duplication
+  - an empty state with nothing invented
+  - decision history
+  - palette contrast
+- `test/layout-ui.test.cjs`:
+  - the skip link
+  - keyboard Tab and Enter to every screen, with focus landing on its heading
+  - no sideways scrolling, one heading, named controls and visible navigation at 1440 px and 390 px
+  - two panes at desktop width, one at phone width
+- `test/recovery-ui.test.cjs`: a real practice workspace left *submitting*, with the employer-side log showing the submission. After restart the Desk shows the unknown outcome everywhere, refuses a new start and never contacts the portal again. **Check the portal record** then produces exactly one tracker row, no attempt left and a receipt in Jobs.
+- The practice and Gmail UI tests now go through the screens. They check the counts in Today and Decisions, the receipt in Jobs, the decision history without Approve buttons, and that Today puts the stated deadline first with the scam warning.
+
+### P5 limits
+
+These screens are not built, because the Desk does not yet run against a candidate workspace:
+
+- **Setup, Profile and Rules:** audited facts, guardrail editing, and invalidating pending work after a permission change.
+- **Documents:** file versions and editing.
+- **Preparation and People:** outreach.
+- **Analytics** beyond the Jobs summary.
+
+Mobile access to real sessions remains deferred, as the plan says. The 390 px check covers the layout only.

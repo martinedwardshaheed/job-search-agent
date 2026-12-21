@@ -1,0 +1,81 @@
+/**
+ * What needs the person, derived only from host state: no fixture numbers.
+ * Deadlines first (as the mail worded them), then open actions, then attention items.
+ * Each item names the screen where it is handled; nothing here acts.
+ */
+import type { GmailSnapshot, PracticeHistory, PracticeRecord, PracticeSnapshot, RuntimeSnapshot } from './contracts';
+
+export type Screen = 'today' | 'decisions' | 'live' | 'jobs' | 'inbox' | 'connections' | 'activity';
+export type TodayKind = 'deadline' | 'decision' | 'security_check' | 'recovery' | 'stopped' | 'connection' | 'warning';
+export interface TodayItem { key: string; kind: TodayKind; title: string; detail: string; screen: Screen; }
+
+const RUNTIME_NAMES = { codex: 'Codex', claude: 'Claude Code' } as const;
+const STOPPED = new Set(['blocked', 'stopped', 'error']);
+
+export function unsettled(history: PracticeHistory | null): PracticeRecord[] {
+  return (history?.runs ?? []).filter((run) => run.status === 'reconciliation');
+}
+
+export function deriveToday(practice: PracticeSnapshot | null, history: PracticeHistory | null,
+  gmail: GmailSnapshot | null, runtimes: RuntimeSnapshot | null): TodayItem[] {
+  const items: TodayItem[] = [];
+  for (const mail of gmail?.items ?? []) {
+    if (!mail.deadline) continue;
+    items.push({ key: `deadline-${mail.id}`, kind: 'deadline', screen: 'inbox',
+      title: `Deadline: ${mail.deadline}`,
+      detail: `${mail.subject || '(no subject)'} — ${mail.from}${mail.suspicious ? ' · flagged as a possible scam' : ''}` });
+  }
+  if (practice?.pending) {
+    items.push({ key: `decision-${practice.pending.fingerprint.slice(0, 12)}`, kind: 'decision', screen: 'live',
+      title: /final|submi/i.test(practice.phase) ? 'Approve or skip the final submission' : 'A practice step needs your approval',
+      detail: practice.pending.summary });
+  }
+  if (practice && ['checkpoint', 'human-check'].includes(practice.phase)) {
+    items.push({ key: 'security-check', kind: 'security_check', screen: 'live',
+      title: 'Security check: only you can complete it', detail: 'Take control in the live desk; the agent never answers checks.' });
+  }
+  const recovering = practice?.phase === 'reconciliation' || unsettled(history).length > 0;
+  if (recovering) {
+    items.push({ key: 'recovery', kind: 'recovery', screen: 'live',
+      title: 'Submission outcome unknown', detail: 'It will not be retried. Check the portal record to settle it.' });
+  } else if (practice && STOPPED.has(practice.phase)) {
+    items.push({ key: 'stopped', kind: 'stopped', screen: 'live',
+      title: 'The practice stopped', detail: practice.error ? `Reason code: ${practice.error}` : 'Review it in the live desk.' });
+  }
+  for (const connection of runtimes?.connections ?? []) {
+    if (connection.status === 'limited' || connection.status === 'error') {
+      items.push({ key: `runtime-${connection.provider}`, kind: 'connection', screen: 'connections',
+        title: `${RUNTIME_NAMES[connection.provider]}: ${connection.status === 'limited' ? 'usage limit reached' : 'connection error'}`,
+        detail: connection.status === 'limited' ? 'Nothing is retried automatically.' : `Error code: ${connection.lastError ?? 'unknown'}` });
+    }
+  }
+  if (gmail && (gmail.status === 'reconnect' || gmail.status === 'incompatible')) {
+    items.push({ key: 'gmail', kind: 'connection', screen: 'inbox',
+      title: gmail.status === 'reconnect' ? 'Gmail: reconnect needed' : 'Gmail: reading disabled', detail: 'Only Gmail is paused.' });
+  }
+  const flagged = (gmail?.items ?? []).filter((mail) => mail.suspicious).length;
+  if (flagged > 0) {
+    items.push({ key: 'flagged', kind: 'warning', screen: 'inbox',
+      title: `${flagged} ${flagged === 1 ? 'email looks' : 'emails look'} like a scam or manipulation`,
+      detail: 'Reported only. Nothing in an email is acted on.' });
+  }
+  return items;
+}
+
+/** Decisions taken or refused, newest first, from the practice store. */
+export interface DecisionEntry { key: string; run: string; step: string; outcome: 'proposed' | 'approved' | 'skipped' | 'refused' | 'blocked'; at: string; }
+const OUTCOMES: Record<string, DecisionEntry['outcome']> = {
+  'practice.proposed': 'proposed', 'practice.approved': 'approved', 'practice.skipped': 'skipped',
+  'practice.refused': 'refused', 'practice.blocked': 'blocked',
+};
+export function decisionHistory(history: PracticeHistory | null): DecisionEntry[] {
+  const out: DecisionEntry[] = [];
+  for (const run of history?.runs ?? []) {
+    for (const event of run.events) {
+      const outcome = OUTCOMES[event.type];
+      if (!outcome || outcome === 'proposed') continue;
+      out.push({ key: `${run.id}-${event.seq}`, run: run.id.slice(0, 8), step: event.redactedBody.step ?? 'step', outcome, at: event.timestampUtc });
+    }
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at));
+}

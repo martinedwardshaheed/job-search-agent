@@ -2,7 +2,7 @@ import {spawn,spawnSync, type ChildProcess} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {mkdirSync} from 'node:fs';
-import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot} from './contracts';
+import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot,PracticeHistory} from './contracts';
 import {PracticeController,PRACTICE_MODES,type PracticeMode} from './practice';
 import {GmailConnector,MemoryVault,endpointsFrom,type Vault} from './gmail';
 import type {GmailAction,GmailSnapshot} from './contracts';
@@ -85,6 +85,7 @@ export class Host {
  }
  cancelGmail():void{this.gmailConnector?.cancel()}
  async practiceState():Promise<PracticeSnapshot>{return this.practiceHost().snapshot()}
+ practiceHistory():PracticeHistory{return this.call({op:'practice.list'})}
  /** Named commands from the Desk window only. Approve carries the full fingerprint the person saw. */
  async practice(action:PracticeAction,revision:number,fingerprint?:string):Promise<PracticeSnapshot>{
   if(this.locked&&action!=='close')throw Error('SESSION_LOCKED');

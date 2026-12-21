@@ -97,3 +97,18 @@ def test_practice_recovery_reconciles_only_a_possible_submission(tmp_path):
     assert [r['id'] for r in practice(db, 'practice.recover')['cleanup']] == ['run-2']
     with pytest.raises(ValueError, match='INVALID_PRACTICE_REFERENCE'):
         practice(db, 'practice.receipt', runId='run-2', reference='MOCK 1; drop', outcome='submitted', evidence='x')
+
+
+def test_practice_list_is_newest_first_without_workspace_paths(tmp_path):
+    db = j.connect(tmp_path / 'd.sqlite3')
+    assert practice(db, 'practice.list') == {'runs': []}
+    practice(db, 'practice.open', runId='run-1', workspace=str(tmp_path / 'secret-path-1'))
+    practice(db, 'practice.receipt', runId='run-1', reference='MOCK-0001', outcome='submitted', evidence='confirmation page')
+    practice(db, 'practice.update', runId='run-1', status='resolved', phase='complete')
+    practice(db, 'practice.open', runId='run-2', workspace=str(tmp_path / 'secret-path-2'))
+    runs = practice(db, 'practice.list')['runs']
+    assert [r['id'] for r in runs] == ['run-2', 'run-1']
+    assert 'secret-path' not in repr(runs) and all('workspace' not in r for r in runs)
+    assert runs[1]['receipt']['reference'] == 'MOCK-0001' and 'run_id' not in runs[1]['receipt']
+    assert runs[0]['receipt'] is None and runs[0]['events'][0]['type'] == 'practice.opened'
+    assert [e['type'] for e in runs[1]['events']][-1] == 'practice.phase'
