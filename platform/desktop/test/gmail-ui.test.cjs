@@ -22,6 +22,7 @@ test('Gmail UI: consent, read, injected mail reported not acted on, revoke',{tim
   await card.getByRole('button',{name:'Read recent job mail'}).click();
   const list=card.getByRole('list',{name:'Recent job mail'});await list.waitFor({timeout:30000});
   const items=list.locator('li');assert.equal(await items.count(),3);
+  const text=await list.innerText();assert.doesNotMatch(text,/[+-]\d{4}\b|\b\d{1,2}\/\d{1,2}\/\d{4}\b/,"received dates are shown in the Desk format, not raw headers");assert.match(text,/\b20 Dec 2026, \d{2}:\d{2} \S+/);
   assert.match(await items.first().innerText(),/Assessment[\s\S]*Deadline: 28 December 2026[\s\S]*never opens it/);
   const warning=list.getByRole('note');assert.equal(await warning.count(),1);
   assert.match(await warning.innerText(),/Possible scam or manipulation[\s\S]*Reported only/);
