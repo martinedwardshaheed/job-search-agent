@@ -5,12 +5,13 @@ import {mkdirSync} from 'node:fs';
 import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot,PracticeHistory,StoreAction,StoreSnapshot} from './contracts';
 import {PracticeController,PRACTICE_MODES,type PracticeMode} from './practice';
 import {GmailConnector,MemoryVault,endpointsFrom,type Vault} from './gmail';
-import type {GmailAction,GmailSnapshot,CalendarAction,CalendarSnapshot,DriveAction,DriveSnapshot} from './contracts';
+import type {GmailAction,GmailSnapshot,CalendarAction,CalendarSnapshot,DriveAction,DriveSnapshot,DraftsAction,DraftsSnapshot,DraftInput,DraftLogEntry} from './contracts';
 import {CalendarConnector} from './calendar';
 import {DriveConnector} from './drive';
+import {DraftsConnector} from './drafts';
 import {apisFrom} from './google';
 /** Each Google capability has its own grant and vault file. */
-export type VaultFor=(provider:'calendar'|'drive')=>Vault;
+export type VaultFor=(provider:'calendar'|'drive'|'drafts')=>Vault;
 export class Host {
  private locked=false;
  private runtimeChild:ChildProcess|null=null;
@@ -21,6 +22,7 @@ export class Host {
  private gmailConnector:GmailConnector|null=null;
  private calendarConnector:CalendarConnector|null=null;
  private driveConnector:DriveConnector|null=null;
+ private draftsConnector:DraftsConnector|null=null;
  /** What the store's startup check found. In 'newer' mode only store operations run. */
  private storeHealth:StoreSnapshot;
  constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python',private gmailVault:Vault=new MemoryVault(),private openExternal:(url:string)=>Promise<void>=async()=>{throw Error('GMAIL_BROWSER_UNAVAILABLE')},private vaultFor:VaultFor=()=>new MemoryVault()){
@@ -99,7 +101,7 @@ export class Host {
   if(this.locked&&!['cancel','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
   return this.gmailHost().act(action);
  }
- cancelGmail():void{this.gmailConnector?.cancel();this.calendarConnector?.cancel();this.driveConnector?.cancel()}
+ cancelGmail():void{this.gmailConnector?.cancel();this.calendarConnector?.cancel();this.driveConnector?.cancel();this.draftsConnector?.cancel()}
  /** Read-only Calendar (P7): same client ID, its own consent and vault file. */
  private calendarHost():CalendarConnector{
   if(!this.calendarConnector){
@@ -124,6 +126,23 @@ export class Host {
   return this.driveConnector;
  }
  drive():DriveSnapshot{return this.driveHost().snapshot()}
+ /** Approved Gmail drafts (P9): the person approves the exact message; the Desk never sends. */
+ private draftsHost():DraftsConnector{
+  if(!this.draftsConnector){
+   const apis=apisFrom(process.env.DESK_GOOGLE_ENDPOINTS);
+   this.draftsConnector=new DraftsConnector({clientId:process.env.DESK_GOOGLE_CLIENT_ID||null,clientSecret:process.env.DESK_GOOGLE_CLIENT_SECRET||null,
+    endpoints:{auth:apis.auth,token:apis.token,revoke:apis.revoke,gmail:apis.gmail},vault:this.vaultFor('drafts'),
+    open:(url)=>{if(!url.startsWith(apis.auth+'?'))throw Error('DRAFTS_CONFIG_INVALID');return this.openExternal(url)},
+    record:(entry)=>{this.call({op:'drafts.record',...entry})}});
+  }
+  return this.draftsConnector;
+ }
+ drafts():DraftsSnapshot{return this.draftsHost().snapshot()}
+ async draftsAction(action:DraftsAction,arg?:DraftInput|string):Promise<DraftsSnapshot>{
+  if(this.locked&&!['cancel','discard','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
+  return this.draftsHost().act(action,arg);
+ }
+ draftLog():DraftLogEntry[]{return (this.call({op:'drafts.list'}) as {drafts:DraftLogEntry[]}).drafts}
  async driveAction(action:DriveAction,arg?:string):Promise<DriveSnapshot>{
   if(this.locked&&!['cancel','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
   if(action==='upload'&&this.storeHealth.status==='newer')throw Error('STORE_NEWER_VERSION');

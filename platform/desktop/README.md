@@ -1,4 +1,4 @@
-# The Desk local shell · P1–P8
+# The Desk local shell · P1–P9
 
 P1 implements a local Electron shell with a fake runtime and a durable SQLite event journal. Start, advance, pause, resume and cancel a practice run. Reload history replays journal events. There are no provider calls, connector operations or external application writes in this phase.
 
@@ -340,3 +340,37 @@ Optional, and off without `DESK_GOOGLE_CLIENT_ID`. It has its own consent for ex
 - Copies are never pruned in Drive; the person manages them there.
 - Multipart upload only, which is why the 50 MB cap exists; there is no resumable upload.
 - The vault (Gmail, Calendar and Drive credentials) is not backed up. On a new computer the person connects again.
+
+## P9 approved Gmail drafts (Later · outbound mail)
+
+Optional, and off without `DESK_GOOGLE_CLIENT_ID`. **The Desk never sends mail.** It puts one message the person approved into their Gmail drafts, and the person reads, edits and sends it from Gmail.
+
+**Scope:** `gmail.compose`, the narrowest Google scope that can create a draft. **It also permits sending at Google's side.** The Desk's limit comes from its code: it has no send, `messages`, draft-update or draft-delete call, and the URLs are fixed in `src/drafts.ts`. The consent screen will say the app can send mail on the person's behalf; the card says so too. The grant has its own consent and vault file, separate from the read-only Gmail grant (P4).
+
+**Flow:**
+
+1. **Write.** The person types To (1 to 10 distinct addresses), Subject and Message on the **Inbox** screen.
+2. **Review the exact message.** This is local only. The Desk builds the exact MIME bytes (UTF-8, base64 body, RFC 2047 subject) and shows every recipient, the subject, the full text and the SHA-256 fingerprint. A line break in an address or subject is refused, never stripped, so header injection (for example a `Bcc:`) is impossible. Today shows *A Gmail draft is waiting for your approval*.
+3. **Approve and create Gmail draft.** This needs the full 64-hex fingerprint, within 10 minutes, and once only: one approval creates one draft and is never retried. Any change to the text means a new review. Gmail receives exactly the approved bytes (`users.drafts.create`).
+4. **Verify.** The Desk reads the draft back (`users.drafts.get`, metadata) and checks the recipients and subject against Gmail's record. A mismatch shows `DRAFTS_UNVERIFIED`: check it in Gmail before sending.
+5. **Activity.** The journal's new `draft_log` holds only the time, a 12-character fingerprint prefix, a recipient count and the outcome. It never holds addresses, subjects or text. The table is additive, so older builds ignore it and the format stays 3.
+
+**Verification:**
+
+- `test/drafts.test.cjs`:
+  - review contacts nothing
+  - a partial, wrong, changed, expired or reused fingerprint is refused
+  - Gmail stores exactly the approved bytes (SHA-256 equal)
+  - only drafts.create and drafts.get are ever called
+  - an unverified copy is reported
+  - header injection and malformed input are refused
+  - the MIME is deterministic
+- `test/drafts-ui.test.cjs`: the full flow in the window, including the Today item, the verified draft, a log without addresses, and no message text in the journal file.
+- `shell.test.cjs`: `send` and a short fingerprint are rejected at IPC.
+
+**Limits:**
+
+- Tested against the loopback fake only; a real-Gmail smoke test is still needed.
+- Plain text only: no attachments, no HTML, no CC or BCC, and no reply threading (`threadId`, `In-Reply-To`).
+- The Desk does not write the message. No AI drafting is wired in; the person writes or pastes it.
+- The candidate's guardrails (`email_send`, `follow_up`) are not consulted. Creating a draft is not sending, and sending stays with the person in Gmail.

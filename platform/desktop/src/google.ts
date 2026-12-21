@@ -225,6 +225,7 @@ export const GOOGLE_APIS = {
   revoke: 'https://oauth2.googleapis.com/revoke',
   calendar: 'https://www.googleapis.com/calendar/v3',
   drive: 'https://www.googleapis.com',
+  gmail: 'https://gmail.googleapis.com',
 };
 /** Test overrides (DESK_GOOGLE_ENDPOINTS) must all be loopback. A service a test leaves out points
  *  at a closed loopback port, never at Google, so test tokens can never reach a real service. */

@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, shell, type
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CalendarAction, CommandType, DriveAction, GmailAction, PracticeAction, Provider, RuntimeAction, StoreAction } from './contracts';
+import type { CalendarAction, CommandType, DraftInput, DraftsAction, DriveAction, GmailAction, PracticeAction, Provider, RuntimeAction, StoreAction } from './contracts';
 import { MemoryVault } from './gmail';
 import { Host } from './host';
 import { SafeStorageVault } from './vault';
@@ -14,6 +14,8 @@ const PRACTICE_ACTIONS: ReadonlySet<string> = new Set<PracticeAction>(['start', 
 const FINGERPRINT = /^[0-9a-f]{64}$/i;
 const BACKUP_NAME = /^desk-(daily|manual|pre-update)-v[0-9]{1,3}-[0-9]{8}T[0-9]{12}Z\.sqlite3$/;
 const CALENDAR_ACTIONS: ReadonlySet<string> = new Set<CalendarAction>(['connect', 'cancel', 'read', 'disconnect', 'revoke']);
+const DRAFTS_PLAIN: ReadonlySet<string> = new Set<DraftsAction>(['connect', 'cancel', 'discard', 'disconnect', 'revoke']);
+const SHA256 = /^[0-9a-f]{64}$/;
 const DRIVE_ID = /^[A-Za-z0-9_-]{10,128}$/;
 const DRIVE_PLAIN: ReadonlySet<string> = new Set<DriveAction>(['connect', 'cancel', 'list', 'disconnect', 'revoke']);
 const GMAIL_ACTIONS: ReadonlySet<string> = new Set<GmailAction>(['connect', 'cancel', 'read', 'disconnect', 'revoke']);
@@ -110,6 +112,16 @@ function registerIpc(): void {
     if (args.length === 1 && typeof action === 'string' && DRIVE_PLAIN.has(action)) return desk.driveAction(action as DriveAction);
     if (args.length === 2 && action === 'upload' && typeof arg === 'string' && BACKUP_NAME.test(arg)) return desk.driveAction('upload', arg);
     if (args.length === 2 && action === 'download' && typeof arg === 'string' && DRIVE_ID.test(arg)) return desk.driveAction('download', arg);
+    return invalid();
+  });
+  handle('desk:drafts', (desk, args) => (args.length === 0 ? desk.drafts() : invalid()));
+  handle('desk:draftLog', (desk, args) => (args.length === 0 ? desk.draftLog() : invalid()));
+  handle('desk:draftsAction', (desk, args) => {
+    const [action, arg] = args;
+    if (args.length === 1 && typeof action === 'string' && DRAFTS_PLAIN.has(action)) return desk.draftsAction(action as DraftsAction);
+    // review carries the message (validated again by the connector); approve only the full fingerprint.
+    if (args.length === 2 && action === 'review' && arg && typeof arg === 'object' && !Array.isArray(arg)) return desk.draftsAction('review', arg as DraftInput);
+    if (args.length === 2 && action === 'approve' && typeof arg === 'string' && SHA256.test(arg)) return desk.draftsAction('approve', arg);
     return invalid();
   });
   handle('desk:gmail', (desk, args) => (args.length === 0 ? desk.gmail() : invalid()));
@@ -216,7 +228,7 @@ if (!app.requestSingleInstanceLock()) {
     // DESK_TEST_MEMORY_VAULT keeps the Gmail token in memory only (tests on machines without an OS secret store).
     const memory = process.env.DESK_TEST_MEMORY_VAULT === '1';
     const vault = memory ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'));
-    const vaultFor = (provider: 'calendar' | 'drive') => (memory ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'), 'local', provider));
+    const vaultFor = (provider: 'calendar' | 'drive' | 'drafts') => (memory ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'), 'local', provider));
     host = new Host(join(app.getPath('userData'), 'desk.sqlite3'), undefined, vault, (url) => shell.openExternal(url), vaultFor);
     if (powerMonitor.getSystemIdleState(60) === 'locked') setLocked(true);
     powerMonitor.on('lock-screen', () => {

@@ -17,6 +17,9 @@ export interface DeskAPI {
  gmailAction(action:GmailAction):Promise<GmailSnapshot>;
  calendar():Promise<CalendarSnapshot>;
  drive():Promise<DriveSnapshot>;
+ drafts():Promise<DraftsSnapshot>;
+ draftsAction(action:DraftsAction,arg?:DraftInput|string):Promise<DraftsSnapshot>;
+ draftLog():Promise<DraftLogEntry[]>;
  driveAction(action:DriveAction,arg?:string):Promise<DriveSnapshot>;
  calendarAction(action:CalendarAction):Promise<CalendarSnapshot>;
 }
@@ -90,3 +93,15 @@ export interface DriveSnapshot {
  status:'not_configured'|'disconnected'|'connecting'|'saved'|'connected'|'reconnect';
  scopes:string[]; busy:boolean; lastError:string|null; files:DriveFile[]|null; done:string|null;
 }
+
+/** P9 outbound mail: an approved Gmail draft, never a send. */
+export type DraftsAction='connect'|'cancel'|'review'|'discard'|'approve'|'disconnect'|'revoke';
+export interface DraftInput {to:string[]; subject:string; body:string;}
+export interface DraftsSnapshot {
+ status:'not_configured'|'disconnected'|'connecting'|'saved'|'connected'|'reconnect';
+ scopes:string[]; busy:boolean; lastError:string|null;
+ /** The exact message awaiting approval: approving needs this full fingerprint before `expires`. */
+ pending:{fingerprint:string; to:string[]; subject:string; body:string; bytes:number; expires:string}|null;
+ created:{id:string; fingerprint:string; verified:boolean; at:string}|null;
+}
+export interface DraftLogEntry {stamp:string; fp:string; recipients:number; outcome:'created'|'unverified';}

@@ -3,8 +3,8 @@
  * Deadlines first (as the mail worded them), then open actions, then attention items.
  * Each item names the screen where it is handled; nothing here acts.
  */
+import type { CalendarSnapshot, DraftsSnapshot, GmailSnapshot, PracticeHistory, PracticeRecord, PracticeSnapshot, RuntimeSnapshot, CalendarEvent } from './contracts';
 import { formatDay, formatWhen } from './when';
-import type { CalendarEvent, CalendarSnapshot, GmailSnapshot, PracticeHistory, PracticeRecord, PracticeSnapshot, RuntimeSnapshot } from './contracts';
 
 export type Screen = 'today' | 'decisions' | 'live' | 'jobs' | 'inbox' | 'connections' | 'activity';
 export type TodayKind = 'deadline' | 'event' | 'decision' | 'security_check' | 'recovery' | 'stopped' | 'connection' | 'warning';
@@ -18,7 +18,7 @@ export function unsettled(history: PracticeHistory | null): PracticeRecord[] {
 }
 
 export function deriveToday(practice: PracticeSnapshot | null, history: PracticeHistory | null,
-  gmail: GmailSnapshot | null, runtimes: RuntimeSnapshot | null, calendar: CalendarSnapshot | null = null, now = Date.now()): TodayItem[] {
+  gmail: GmailSnapshot | null, runtimes: RuntimeSnapshot | null, calendar: CalendarSnapshot | null = null, now = Date.now(), drafts: DraftsSnapshot | null = null): TodayItem[] {
   const items: TodayItem[] = [];
   for (const mail of gmail?.items ?? []) {
     if (!mail.deadline) continue;
@@ -41,6 +41,10 @@ export function deriveToday(practice: PracticeSnapshot | null, history: Practice
   if (practice && ['checkpoint', 'human-check'].includes(practice.phase)) {
     items.push({ key: 'security-check', kind: 'security_check', screen: 'live',
       title: 'Security check: only you can complete it', detail: 'Take control in the live desk; the agent never answers checks.' });
+  }
+  if (drafts?.pending && Date.parse(drafts.pending.expires) > now) {
+    items.push({ key: `draft-${drafts.pending.fingerprint.slice(0, 12)}`, kind: 'decision', screen: 'inbox',
+      title: 'A Gmail draft is waiting for your approval', detail: `To ${drafts.pending.to.length} recipient${drafts.pending.to.length === 1 ? '' : 's'}: ${drafts.pending.subject}` });
   }
   const recovering = practice?.phase === 'reconciliation' || unsettled(history).length > 0;
   if (recovering) {

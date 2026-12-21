@@ -20,7 +20,7 @@ function fakeGoogle(opts={}){
  const json=(res,code,data,headers={})=>{res.writeHead(code,{'Content-Type':'application/json',...headers});res.end(JSON.stringify(data))};
  const body=req=>new Promise(r=>{let b='';req.on('data',c=>b+=c);req.on('end',()=>r(b))});
  const raw=req=>new Promise(r=>{const b=[];req.on('data',c=>b.push(c));req.on('end',()=>r(Buffer.concat(b)))});
- state.drive=new Map();let driveSeq=0;
+ state.drive=new Map();let driveSeq=0;state.drafts=new Map();
  const driveId=()=>'drv'+String(++driveSeq).padStart(10,'0');
  const md5=b=>crypto.createHash('md5').update(b).digest('hex');
  // A tagged file that is not a Desk backup: The Desk must ignore it.
@@ -62,6 +62,24 @@ function fakeGoogle(opts={}){
    if(state.throttle>0){state.throttle--;return json(res,429,{error:'rate'})}
    if(req.method!=='GET')return json(res,405,{error:'read only'});
    return json(res,200,{items:EVENTS(Date.parse(url.searchParams.get('timeMin'))||Date.now())});
+  }
+  if(url.pathname.startsWith('/gmail/gmail/v1/users/me/')){
+   const token=(req.headers.authorization||'').replace(/^Bearer /,'');
+   const p=url.pathname.slice('/gmail/gmail/v1/users/me'.length);
+   calls.push({kind:'drafts',method:req.method,path:p,params:Object.fromEntries(url.searchParams)});
+   if(!String(state.access.get(token)||'').includes('gmail.compose'))return json(res,401,{error:'unauthorized'});
+   if(req.method==='POST'&&p==='/drafts'){
+    const raw=Buffer.from(JSON.parse(await body(req)).message.raw,'base64url');
+    const id='d'+(state.drafts.size+1).toString().padStart(6,'0');
+    const head=raw.toString('utf8').split('\r\n\r\n')[0].split('\r\n');
+    const headers=head.map(l=>{const i=l.indexOf(': ');return {name:l.slice(0,i),value:l.slice(i+2)}});
+    if(mode.draftMismatch)headers.find(h=>h.name==='Subject').value='Something else';
+    state.drafts.set(id,{id,raw,headers});
+    return json(res,200,{id,message:{id:'m'+id}});
+   }
+   const m=/^\/drafts\/([^/]+)$/.exec(p);
+   if(req.method==='GET'&&m){const d=state.drafts.get(m[1]);if(!d)return json(res,404,{});return json(res,200,{id:d.id,message:{payload:{headers:d.headers}}})}
+   return json(res,404,{error:'unknown gmail call'});
   }
   if(url.pathname.startsWith('/drive/')){
    const token=(req.headers.authorization||'').replace(/^Bearer /,'');
@@ -124,7 +142,7 @@ function fakeGoogle(opts={}){
  });
  return new Promise(r=>server.listen(0,'127.0.0.1',()=>{
   const base='http://127.0.0.1:'+server.address().port;
-  r({base,calls,state,mode,endpoints:{auth:base+'/auth',token:base+'/token',revoke:base+'/revoke',mcp:base+'/mcp',calendar:base+'/calendar',drive:base+'/drive'},
+  r({base,calls,state,mode,endpoints:{auth:base+'/auth',token:base+'/token',revoke:base+'/revoke',mcp:base+'/mcp',calendar:base+'/calendar',drive:base+'/drive',gmail:base+'/gmail'},
    // Plays the person's browser: follow Google's redirect to the Desk's loopback listener.
    open:async url=>{if(mode.noAutoRedirect)return;const r=await fetch(url,{redirect:'manual'});const to=r.headers.get('location');if(to)await fetch(to).catch(()=>{})},
    close:()=>new Promise(c=>{server.closeAllConnections?.();server.close(c)})});

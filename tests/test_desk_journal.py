@@ -220,3 +220,15 @@ def test_empty_flag_and_import_of_a_downloaded_backup(tmp_path):
     for name, tmp in (('../x.sqlite3', 'download-0123456789abcdef.tmp'), (good, '../desk.sqlite3')):
         with pytest.raises(ValueError, match='BACKUP_UNKNOWN'):
             j.store(path, {'op': 'store.import', 'name': name, 'tmp': tmp})
+
+
+def test_draft_log_holds_metadata_only(tmp_path):
+    path = tmp_path / 'desk.sqlite3'
+    with closing(j.connect(path)) as db:
+        entry = {'op': 'drafts.record', 'id': str(uuid.uuid4()), 'fp': 'ab12cd34ef56', 'recipients': 2, 'outcome': 'created'}
+        assert j.drafts(db, entry) == {'recorded': True}
+        assert j.drafts(db, {'op': 'drafts.list'})['drafts'][0]['recipients'] == 2
+        for bad in ({'fp': 'hiring@x.example'}, {'recipients': 0}, {'recipients': '2'}, {'outcome': 'sent'}, {'id': 'x'}):
+            with pytest.raises(ValueError, match='INVALID_DRAFT_RECORD'):
+                j.drafts(db, {**entry, 'id': str(uuid.uuid4()), **bad})
+        assert j.drafts(db, {'op': 'drafts.list'})['drafts'][0].keys() == {'stamp', 'fp', 'recipients', 'outcome'}
