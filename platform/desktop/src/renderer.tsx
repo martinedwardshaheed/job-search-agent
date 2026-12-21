@@ -1,7 +1,8 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ApiAction, ApiSnapshot, CalendarAction, CalendarSnapshot, CommandType, DeskAPI, PhoneAction, PhoneSnapshot, DraftLogEntry, DraftsAction, DraftsSnapshot, DriveAction, DriveSnapshot, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeHistory, PracticeRecord, CalendarEvent, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot, StoreBackup, StoreSnapshot } from './contracts';
-import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem } from './today';
+import { decisionHistory, deriveToday, unsettled, type Screen, type TodayItem, eventDetail, eventSubject } from './today';
+import { formatDay, formatTime, formatWhen } from './when';
 
 declare global {
   interface Window { desk: DeskAPI; }
@@ -39,7 +40,13 @@ const STATUS_LABELS: Record<RuntimeConnection['status'], string> = {
 function formatReset(value: number | null | undefined): string {
   if (value === null || value === undefined) return 'Unknown';
   const date = new Date(value < 1e12 ? value * 1000 : value);
-  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
+  return formatWhen(date);
+}
+
+/** A mail Date header in the Desk's format and zone; the header itself if it cannot be read. */
+function shownDate(value: string): string {
+  const shown = formatWhen(value);
+  return shown === 'Unknown' ? value : shown;
 }
 
 function formatCount(value: number | null | undefined): string {
@@ -189,7 +196,7 @@ function ApiKey({ locked }: { locked: boolean }) {
           <table className="usage" aria-label="Metered calls">
             <thead><tr><th>When</th><th>Model</th><th>Input</th><th>Cache write</th><th>Cache read</th><th>Output</th><th>Estimate</th></tr></thead>
             <tbody>{state.recent.map((r) => (
-              <tr key={r.stamp + r.model}><td>{new Date(r.stamp).toLocaleString()}</td><td>{r.model}</td><td>{r.input}</td><td>{r.write5m + r.write1h}</td><td>{r.cacheRead}</td><td>{r.output}</td><td>{r.usd === null ? 'no price' : usd(r.usd)}</td></tr>
+              <tr key={r.stamp + r.model}><td>{formatWhen(r.stamp)}</td><td>{r.model}</td><td>{r.input}</td><td>{r.write5m + r.write1h}</td><td>{r.cacheRead}</td><td>{r.output}</td><td>{r.usd === null ? 'no price' : usd(r.usd)}</td></tr>
             ))}</tbody>
           </table>
         </>
@@ -234,7 +241,7 @@ function PhoneView({ locked }: { locked: boolean }) {
           <dl>
             <dt>Address</dt><dd><code>{state.url}</code></dd>
             <dt>Certificate</dt><dd><code className="fingerprint">{state.fingerprint}</code></dd>
-            {state.code && <><dt>Pairing code</dt><dd><strong className="pair-code">{state.code.value}</strong> · valid until {new Date(state.code.expires).toLocaleTimeString()} · one use</dd></>}
+            {state.code && <><dt>Pairing code</dt><dd><strong className="pair-code">{state.code.value}</strong> · valid until {formatTime(state.code.expires)} · one use</dd></>}
           </dl>
           <p className="muted">The phone’s browser will warn that the certificate is not trusted, because it was made by this computer. Continue only if the certificate’s SHA-256 fingerprint in the phone’s browser matches the one above.</p>
         </div>
@@ -244,7 +251,7 @@ function PhoneView({ locked }: { locked: boolean }) {
           <h4>Paired phones</h4>
           <ul className="backups" aria-label="Paired phones">
             {state.devices.map((d) => (
-              <li key={d.id}><span>{d.name} · last seen {new Date(d.lastSeen).toLocaleString()} · expires {new Date(d.expires).toLocaleDateString()}</span>
+              <li key={d.id}><span>{d.name} · last seen {formatWhen(d.lastSeen)} · expires {formatDay(d.expires)}</span>
                 <button className="cancel" disabled={busy} onClick={() => void act('revoke', d.id)}>Remove</button></li>
             ))}
           </ul>
@@ -406,7 +413,7 @@ function Gmail({ locked, onState }: { locked: boolean; onState?: (next: GmailSna
             {state.items.map((item) => (
               <li key={item.id} className={item.suspicious ? 'suspicious' : ''}>
                 <strong>{CATEGORY_LABELS[item.category]}</strong> · {item.subject || '(no subject)'}
-                <span className="muted"> — {item.from}{item.received ? ` · ${item.received}` : ''}</span>
+                <span className="muted"> — {item.from}{item.received ? ` · ${shownDate(item.received)}` : ''}</span>
                 <div>Deadline: {item.deadline ?? 'none stated'}{item.flags.includes('assessment_link') ? ' · Assessment link: open it yourself; The Desk never opens it' : ''}</div>
                 {item.suspicious && <div className="failure" role="note">Possible scam or manipulation: it asks for {item.flags.filter((f) => f !== 'link' && f !== 'assessment_link').map((f) => f.replaceAll('_', ' ')).join(', ')}. Reported only; nothing was done.</div>}
               </li>
@@ -535,7 +542,7 @@ function Drafts({ locked, onState }: { locked: boolean; onState?: (next: DraftsS
           <dl>
             <dt>To</dt><dd>{pending.to.join(', ')}</dd>
             <dt>Subject</dt><dd>{pending.subject}</dd>
-            <dt>Fingerprint</dt><dd><code>{pending.fingerprint.slice(0, 16)}</code> · {pending.bytes} bytes · valid until {new Date(pending.expires).toLocaleTimeString()}</dd>
+            <dt>Fingerprint</dt><dd><code>{pending.fingerprint.slice(0, 16)}</code> · {pending.bytes} bytes · valid until {formatTime(pending.expires)}</dd>
           </dl>
           <pre className="draft-body">{pending.body}</pre>
           <p className="muted">Approving creates one draft in your Gmail. It is not sent.</p>
@@ -549,7 +556,7 @@ function Drafts({ locked, onState }: { locked: boolean; onState?: (next: DraftsS
         <>
           <h4>Drafts created</h4>
           <ul className="backups" aria-label="Drafts created">
-            {log.map((entry) => <li key={entry.stamp + entry.fp}><span>{new Date(entry.stamp).toLocaleString()} · {entry.recipients} recipient{entry.recipients === 1 ? '' : 's'} · <code>{entry.fp}</code></span><span className="muted">{entry.outcome === 'created' ? 'Checked in Gmail' : 'Not confirmed'}</span></li>)}
+            {log.map((entry) => <li key={entry.stamp + entry.fp}><span>{formatWhen(entry.stamp)} · {entry.recipients} recipient{entry.recipients === 1 ? '' : 's'} · <code>{entry.fp}</code></span><span className="muted">{entry.outcome === 'created' ? 'Checked in Gmail' : 'Not confirmed'}</span></li>)}
           </ul>
         </>
       )}
@@ -603,8 +610,8 @@ function Calendar({ locked, onState }: { locked: boolean; onState?: (next: Calen
             <ul className="inbox" aria-label="Upcoming job events">
               {state.events.map((event) => (
                 <li key={event.id}>
-                  <strong>{EVENT_KINDS[event.kind]}</strong> · {event.title}
-                  <div className="muted">{event.allDay ? `${new Date(event.start).toLocaleDateString()} (all day)` : new Date(event.start).toLocaleString()}{event.online ? ' · online' : ''}{event.location ? ` · ${event.location}` : ''}</div>
+                  <strong>{EVENT_KINDS[event.kind]}</strong>{eventSubject(event) ? ` · ${eventSubject(event)}` : ''}
+                  <div className="muted">{eventDetail(event)}</div>
                 </li>
               ))}
             </ul>
@@ -686,6 +693,8 @@ function Practice({ locked, onState }: { locked: boolean; onState?: (next: Pract
   const frame = state?.frame?.startsWith('data:image/') ? state.frame : null;
   // Continue means: the agent's next allowed step, the person's own security check, or settling an unknown submit.
   const phase = state?.phase ?? '';
+  // A run that ended or stopped has nothing left to pause: only Close remains (the controller refuses it too).
+  const ended = complete || ['submitting', 'reconciliation', 'complete', 'reconciled', 'stopped', 'blocked', 'error'].includes(phase);
   const canAdvance = human ? phase === 'human-check' : ['ready', 'reconciliation'].includes(phase);
   const advanceLabel = human ? 'Complete security check (you)' : phase === 'reconciliation' ? 'Check the portal record' : 'Continue practice';
 
@@ -769,7 +778,7 @@ function Practice({ locked, onState }: { locked: boolean; onState?: (next: Pract
       <div className="controls sticky" role="group" aria-label="Practice controls">
         <button className="primary" disabled={!ready || !closed} onClick={onClick('start')}>Start practice</button>
         <button disabled={!open || pending !== null || complete || !canAdvance} onClick={onClick('advance')}>{advanceLabel}</button>
-        <button disabled={!open || human || complete} onClick={onClick('take')}>Take control</button>
+        <button disabled={!open || human || ended} onClick={onClick('take')}>Take control</button>
         <button disabled={!open || !human} onClick={onClick('handback')}>Hand back</button>
         <button className="cancel" disabled={!open} onClick={onClick('close')}>Close practice</button>
       </div>
@@ -797,8 +806,8 @@ const OUTCOME_LABELS = { approved: 'Approved by you', skipped: 'Skipped by you',
 
 function when(value: string | null | undefined): string {
   if (!value) return 'Unknown';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  const shown = formatWhen(value);
+  return shown === 'Unknown' ? value : shown;
 }
 
 function screenFromHash(): Screen {
@@ -917,7 +926,7 @@ function Jobs({ history, error }: { history: PracticeHistory | null; error: stri
 const BACKUP_KINDS: Record<StoreBackup['kind'], string> = { daily: 'Daily', manual: 'Manual', 'pre-update': 'Before an update' };
 function backupTime(stamp: string): string {
   const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/.exec(stamp);
-  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString() : stamp;
+  return m ? formatWhen(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])) : stamp;
 }
 const backupFrom = (store: StoreSnapshot, name: string | null) => store.backups.find((b) => b.name === name);
 
