@@ -10,6 +10,8 @@ export interface DeskAPI {
  runtime(action:RuntimeAction,provider:Provider):Promise<RuntimeSnapshot>;
  command(type:CommandType,runId:string|null,expectedRevision:number):Promise<Snapshot>;
  replay(runId:string,after:number):Promise<JournalEvent[]>;
+ gmail():Promise<GmailSnapshot>;
+ gmailAction(action:GmailAction):Promise<GmailSnapshot>;
 }
 
 export type Provider = 'codex' | 'claude';
@@ -30,4 +32,18 @@ export interface PracticeSnapshot {
  revision:number; phase:string; owner:'agent'|'human'; frame:string|null;
  pending:{fingerprint:string;summary:string;payload:Record<string,unknown>}|null;
  receipt:string|null; error:string|null;
+}
+
+export type GmailAction='connect'|'cancel'|'read'|'disconnect'|'revoke';
+export type InboxCategory='offer'|'assessment'|'interview'|'recruiter_reply'|'rejection'|'confirmation'|'other';
+export type InboxFlag='instructions_to_agent'|'asks_for_payment'|'asks_for_id_documents'|'asks_to_send_documents'|'login_link'|'verification_code'|'link'|'assessment_link';
+export interface InboxItem {id:string; category:InboxCategory; from:string; subject:string; received:string|null; deadline:string|null; flags:InboxFlag[]; suspicious:boolean;}
+/** Read-only Gmail. No send, draft, label or trash capability exists in the Desk. */
+export interface GmailSnapshot {
+ status:'not_configured'|'disconnected'|'connecting'|'saved'|'connected'|'reconnect'|'incompatible';
+ scopes:string[];            // granted scopes, as Google reported them
+ tools:string[];             // allowlisted read tools the Desk will call
+ disabledTools:number;       // other tools the server offers, never called
+ busy:boolean; lastError:string|null;
+ items:InboxItem[]|null; readAt:string|null;
 }

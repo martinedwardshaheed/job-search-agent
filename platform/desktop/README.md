@@ -1,4 +1,4 @@
-# The Desk local shell · P1–P3
+# The Desk local shell · P1–P4
 
 P1 implements a local Electron shell with a fake runtime and a durable SQLite event journal. Start, advance, pause, resume and cancel a practice run. Reload history replays journal events. There are no provider calls, connector operations or external application writes in this phase.
 
@@ -129,3 +129,66 @@ python -m pytest -q tests/test_desk_practice.py tests/test_desk_journal.py
 ### Limits
 
 The practice agent is a scripted controller inside the host. Codex and Claude Code are **not** connected to the practice, and this phase proves nothing about isolating an arbitrary native runtime. Until that boundary is demonstrated, real submissions stay human-operated and candidate ledger approvals stay on the existing terminal fallback. The practice browser is headless. The person sees screenshots and acts through named commands only. The Playwright dependency is loaded from `platform/p0` in this development shell.
+
+## P4 read-only Gmail
+
+Optional. The Desk can read recent job mail through Google's Gmail MCP endpoint (`https://gmailmcp.googleapis.com/mcp/v1`) with `gmail.readonly` only. There is no send, draft, label, filter or trash capability anywhere in the Desk.
+
+### Configure (developer)
+
+Create a Google Cloud **desktop** OAuth client with the Gmail API and Gmail MCP service enabled, then start the shell with:
+
+~~~powershell
+$env:DESK_GOOGLE_CLIENT_ID = "<client id>"
+$env:DESK_GOOGLE_CLIENT_SECRET = "<desktop client secret, if Google issued one>"
+npm --prefix platform/desktop start
+~~~
+
+Without a client ID the card shows **Not configured** and the rest of the Desk works unchanged. No developer refresh token is embedded. `DESK_GOOGLE_ENDPOINTS` (loopback URLs only) and `DESK_TEST_MEMORY_VAULT` exist for tests. They are host startup options, never renderer, runtime or email input.
+
+### Consent
+
+**Connect Gmail** creates a one-use state value and a PKCE S256 challenge. It opens Google's authorization page in the default browser, and only that URL may be opened. An ephemeral listener on `127.0.0.1` accepts only `/oauth2callback` on its own Host header with the matching state. A wrong state is ignored, not consumed. The first match closes the listener, and the request expires after five minutes. Denied, expired, failed or partial consent (no `gmail.readonly`) stores nothing. A partial grant is revoked.
+
+The refresh token is encrypted with Electron `safeStorage` (DPAPI on Windows) in `connections/local.gmail.vault`, bound to this workspace and provider. Linux's plaintext fallback is refused. The access token is held in memory only. Neither ever crosses IPC, logs or SQLite. Because the code exchange is plain RFC 7636/8252 over `fetch`, no Google library is added.
+
+### Use
+
+Each session runs `initialize` and lists the tools. Only the pinned read tools `search_threads` and `get_thread` are called. Their argument names are taken from the advertised input schemas. If they cannot be matched, the status is **Incompatible** and reading stops. Every other tool the server offers (send, reply, forward, drafts, labels, filters, spam, trash) is counted as disabled and never called. Requests carry the token only to the configured endpoint, and redirects are refused.
+
+**Read recent job mail** searches the last 14 days, excluding promotions and social mail, keeps at most 20 threads and fetches each thread's latest message. `src/inbox.ts` triages it locally:
+
+- **Category:** offer, assessment, interview, recruiter reply, rejection, receipt or other.
+- **Deadline:** quoted in the message's own words, or "none stated".
+- **Flags:** instructions aimed at an agent, payment or ID requests, requests to send documents, login links and verification codes.
+
+Flagged mail is shown as *possible scam or manipulation: reported only*. The triage module has no way to act, so mail can never start an application, message, approval or browser action. Assessment links are labelled, never opened. Messages are held in memory for display and are not stored.
+
+### Failure handling
+
+- **Expired access token:** refreshed once, then the read is retried once.
+- **Throttling (429):** at most two short back-offs.
+- **Revoked grant (`invalid_grant`):** clears the vault and shows **Reconnect needed**. Only Gmail pauses.
+- **Disconnect:** cancels in-flight calls and clears local credentials.
+- **Disconnect and revoke access:** also revokes the grant with Google.
+- **OS lock or closing the shell:** cancels consent and reads.
+- **Restart:** a saved credential shows **Saved** until the next read checks it.
+
+### P4 verification
+
+`test/gmail.test.cjs` (connector, against `test/fake-google.cjs`) covers:
+
+- PKCE, scope and state, the one-use listener and the vault
+- local triage with injected instructions: only read tools are called
+- denial, a forged callback with expiry, and partial consent
+- refresh once, and bounded throttling
+- a revoked grant, then reconnect
+- disconnect during a read, revoke, and restart restore
+- incompatible tool schemas and SSE responses
+- loopback-only test configuration
+
+`test/gmail-ui.test.cjs` drives the actual window through consent, read, the scam warning, the untouched practice, and revoke. The shell test checks that only the named Gmail actions cross IPC.
+
+### Limits
+
+No real Google account or OAuth client was used. The tests use a loopback fake whose tool names follow Google's published Gmail MCP toolset, but whose response shapes are assumed. Google does not publish per-tool parameters on those pages. The connector reads common shapes leniently, but a smoke test against an opted-in test mailbox remains to be done before pilot use. Reading mail is not yet gated by `policy.py` `inbox_read` in `approve_every_action` mode, because the Desk does not yet run against a candidate workspace. Gmail results are not yet fed into the tracker. Drafts, sending, Calendar and Drive remain out of scope.

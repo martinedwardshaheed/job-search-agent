@@ -1,15 +1,18 @@
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { CommandType, PracticeAction, Provider, RuntimeAction } from './contracts';
+import type { CommandType, GmailAction, PracticeAction, Provider, RuntimeAction } from './contracts';
+import { MemoryVault } from './gmail';
 import { Host } from './host';
+import { SafeStorageVault } from './vault';
 
 const COMMANDS: ReadonlySet<string> = new Set<CommandType>(['run.start', 'run.pause', 'run.resume', 'run.cancel', 'run.advance']);
 const RUNTIME_ACTIONS: ReadonlySet<string> = new Set<RuntimeAction>(['refresh', 'disconnect', 'check']);
 const PROVIDERS: ReadonlySet<string> = new Set<Provider>(['codex', 'claude']);
 const PRACTICE_ACTIONS: ReadonlySet<string> = new Set<PracticeAction>(['start', 'advance', 'approve', 'skip', 'take', 'handback', 'close']);
 const FINGERPRINT = /^[0-9a-f]{64}$/i;
+const GMAIL_ACTIONS: ReadonlySet<string> = new Set<GmailAction>(['connect', 'cancel', 'read', 'disconnect', 'revoke']);
 const indexPath = join(__dirname, 'index.html');
 const indexUrl = pathToFileURL(indexPath).href;
 
@@ -82,6 +85,12 @@ function registerIpc(): void {
     if (typeof provider !== 'string' || !PROVIDERS.has(provider)) invalid();
     return desk.runtime(action as RuntimeAction, provider as Provider);
   });
+  handle('desk:gmail', (desk, args) => (args.length === 0 ? desk.gmail() : invalid()));
+  handle('desk:gmailAction', (desk, args) => {
+    const [action] = args;
+    if (args.length !== 1 || typeof action !== 'string' || !GMAIL_ACTIONS.has(action)) invalid();
+    return desk.gmailAction(action as GmailAction);
+  });
   handle('desk:practiceState', (desk, args) => (args.length === 0 ? desk.practiceState() : invalid()));
   handle('desk:practice', (desk, args) => {
     const [action, revision, fingerprint] = args;
@@ -100,6 +109,7 @@ function registerIpc(): void {
 function cancelRuntime(): void {
   try {
     host?.cancelRuntime();
+    host?.cancelGmail();
   } catch (error) {
     console.error(`Desk runtime cancel failed: ${safeCode(error)}`);
   }
@@ -175,7 +185,9 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler(() => false);
     session.defaultSession.setDevicePermissionHandler(() => false);
 
-    host = new Host(join(app.getPath('userData'), 'desk.sqlite3'));
+    // DESK_TEST_MEMORY_VAULT keeps the Gmail token in memory only (tests on machines without an OS secret store).
+    const vault = process.env.DESK_TEST_MEMORY_VAULT === '1' ? new MemoryVault() : new SafeStorageVault(app.getPath('userData'));
+    host = new Host(join(app.getPath('userData'), 'desk.sqlite3'), undefined, vault, (url) => shell.openExternal(url));
     if (powerMonitor.getSystemIdleState(60) === 'locked') setLocked(true);
     powerMonitor.on('lock-screen', () => {
       cancelRuntime();

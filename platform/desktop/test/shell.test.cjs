@@ -9,7 +9,7 @@ test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {t
  try{
   let page=await launch();
   assert.equal(await page.evaluate(()=>typeof window.require),'undefined');
-  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['command','practice','practiceState','replay','runtime','runtimes','snapshot']);
+  assert.deepEqual(await page.evaluate(()=>Object.keys(window.desk).sort()),['command','gmail','gmailAction','practice','practiceState','replay','runtime','runtimes','snapshot']);
   await assert.rejects(page.evaluate(()=>window.desk.command('fs.write',null,0)),/INVALID_REQUEST/);
   assert.equal((await page.evaluate(()=>window.desk.runtimes())).connections.length,2);
   await assert.rejects(page.evaluate(()=>window.desk.runtime('check','invalid')),/INVALID_REQUEST/);
@@ -20,6 +20,13 @@ test('sandboxed shell persists journal, rejects raw APIs and recovers a run', {t
    await assert.rejects(page.evaluate(a=>window.desk.practice(...a),args),/INVALID_REQUEST/);
   await assert.rejects(page.evaluate(()=>window.desk.practice('approve',0,'a'.repeat(64))),/PRACTICE_CLOSED/);
   await assert.rejects(page.evaluate(()=>window.desk.practice('take',0)),/PRACTICE_CLOSED/);
+  // Gmail: named actions only; no URL, token, query or recipient crosses IPC; unconfigured stays off.
+  assert.equal((await page.evaluate(()=>window.desk.gmail())).status,'not_configured');
+  for(const args of [['send'],['create_draft'],[]])
+   await assert.rejects(page.evaluate(a=>window.desk.gmailAction(...a),args),/INVALID_REQUEST/);
+  // The preload forwards the action name only: an extra query or URL never crosses IPC.
+  await assert.rejects(page.evaluate(()=>window.desk.gmailAction('connect','https://evil.example')),/GMAIL_NOT_CONFIGURED/);
+  await assert.rejects(page.evaluate(()=>window.desk.gmailAction('connect')),/GMAIL_NOT_CONFIGURED/);
   let s=await page.evaluate(()=>window.desk.snapshot());assert.equal(s.run,null);
   s=await page.evaluate(()=>window.desk.command('run.start',null,0));
   const id=s.run.id;

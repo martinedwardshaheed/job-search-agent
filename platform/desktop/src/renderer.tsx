@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CommandType, DeskAPI, JournalEvent, PracticeAction, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
+import type { CommandType, DeskAPI, GmailAction, GmailSnapshot, InboxItem, JournalEvent, PracticeAction, PracticeSnapshot, Provider, RuntimeAction, RuntimeConnection, RuntimeSnapshot, Snapshot } from './contracts';
 import { formatWhen } from './when';
 
 declare global {
@@ -40,6 +40,12 @@ function formatReset(value: number | null | undefined): string {
   if (value === null || value === undefined) return 'Unknown';
   const date = new Date(value < 1e12 ? value * 1000 : value);
   return formatWhen(date);
+}
+
+/** A mail Date header in the Desk's format and zone; the header itself if it cannot be read. */
+function shownDate(value: string): string {
+  const shown = formatWhen(value);
+  return shown === 'Unknown' ? value : shown;
 }
 
 function formatCount(value: number | null | undefined): string {
@@ -176,6 +182,85 @@ function Connections({ locked }: { locked: boolean }) {
           />
         ))}
       </div>
+    </section>
+  );
+}
+
+const GMAIL_STATUS: Record<GmailSnapshot['status'], string> = {
+  not_configured: 'Not configured', disconnected: 'Not connected', connecting: 'Waiting for Google…', saved: 'Saved (checks on next read)',
+  connected: 'Connected · read only', reconnect: 'Reconnect needed', incompatible: 'Incompatible',
+};
+const GMAIL_NOTES: Record<string, string> = {
+  GMAIL_NOT_CONFIGURED: 'This installation has no Google OAuth client configured, so Gmail stays off. Everything else works without it.',
+  GMAIL_CONSENT_DENIED: 'Access was not granted in Google. Nothing was saved.',
+  GMAIL_CONSENT_EXPIRED: 'The sign-in request expired before Google returned. Nothing was saved.',
+  GMAIL_SCOPE_DENIED: 'Google did not grant Gmail read access. Nothing was saved.',
+  GMAIL_RECONNECT_REQUIRED: 'Google no longer accepts the saved access (revoked or expired). Connect again to resume reading.',
+  GMAIL_TOOLS_INCOMPATIBLE: 'The Gmail service no longer offers the read tools The Desk expects, so reading is disabled.',
+  GMAIL_VAULT_UNAVAILABLE: 'No OS secret store is available to keep the Gmail credential safely.',
+  GMAIL_THROTTLED: 'Gmail asked us to slow down. Try again later; nothing is retried in the background.',
+  GMAIL_REVOKE_FAILED: 'Disconnected here, but Google could not confirm the revocation. You can remove access in your Google Account.',
+};
+const CATEGORY_LABELS: Record<InboxItem['category'], string> = {
+  offer: 'Offer', assessment: 'Assessment', interview: 'Interview', recruiter_reply: 'Recruiter reply', rejection: 'Rejection', confirmation: 'Receipt', other: 'Other',
+};
+
+function Gmail({ locked }: { locked: boolean }) {
+  const [state, setState] = useState<GmailSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    try { setState(await window.desk.gmail()); } catch (cause) { setError(errorCode(cause)); }
+  }, []);
+  useEffect(() => {
+    void load();
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [load]);
+  async function act(action: GmailAction) {
+    if (busy && action !== 'cancel') return;
+    if (action !== 'cancel') setBusy(true);
+    setError('');
+    try { setState(await window.desk.gmailAction(action)); } catch (cause) { setError(errorCode(cause)); await load(); } finally { if (action !== 'cancel') setBusy(false); }
+  }
+  const status = state?.status ?? 'disconnected';
+  const usable = state !== null && !locked && status !== 'not_configured';
+  const code = error || state?.lastError || '';
+  return (
+    <section className="card gmail" aria-labelledby="gmail-title" aria-busy={busy}>
+      <div className="heading">
+        <h2 id="gmail-title">Gmail · read only</h2>
+        <span className={`status ${status === 'connected' ? 'connected' : status === 'reconnect' || status === 'incompatible' ? 'error' : ''}`} role="status">{state ? GMAIL_STATUS[status] : 'Loading…'}</span>
+      </div>
+      <p className="muted">Optional. The Desk asks Google for read access only and has no send, draft, label or delete tool. Mail is triaged on this computer. Nothing in an email can make The Desk act: requests, links and codes are reported to you, never followed.</p>
+      {code && <p className="failure" role="alert">{GMAIL_NOTES[code] ?? 'The Gmail request could not be completed.'} Error code: {code}</p>}
+      {state && state.scopes.length > 0 && <p className="muted">Granted: {state.scopes.join(', ')}. Tools used: {state.tools.join(', ') || 'none'}. {state.disabledTools > 0 ? `${state.disabledTools} other tools offered by the server are disabled.` : ''}</p>}
+      <div className="controls" role="group" aria-label="Gmail controls">
+        {status === 'connecting' ? (
+          <button onClick={() => void act('cancel')}>Cancel sign-in</button>
+        ) : (
+          <button className="primary" disabled={!usable || busy || ['connected', 'saved'].includes(status)} onClick={() => void act('connect')}>{status === 'reconnect' ? 'Reconnect Gmail' : 'Connect Gmail'}</button>
+        )}
+        <button disabled={!usable || busy || !['connected', 'saved'].includes(status)} onClick={() => void act('read')}>Read recent job mail</button>
+        <button className="cancel" disabled={state === null || busy || !['connected', 'saved', 'reconnect', 'incompatible'].includes(status)} onClick={() => void act('disconnect')}>Disconnect</button>
+        <button className="cancel" disabled={state === null || busy || !['connected', 'saved', 'incompatible'].includes(status)} onClick={() => void act('revoke')}>Disconnect and revoke access</button>
+      </div>
+      {status === 'connecting' && <p className="muted" role="status">Finish in the browser window that opened. The Desk is waiting for Google; nothing is saved until you allow read access.</p>}
+      {state?.items && (
+        state.items.length === 0 ? <p className="muted">No job-related mail in the last 14 days.</p> : (
+          <ul className="inbox" aria-label="Recent job mail">
+            {state.items.map((item) => (
+              <li key={item.id} className={item.suspicious ? 'suspicious' : ''}>
+                <strong>{CATEGORY_LABELS[item.category]}</strong> · {item.subject || '(no subject)'}
+                <span className="muted"> — {item.from}{item.received ? ` · ${shownDate(item.received)}` : ''}</span>
+                <div>Deadline: {item.deadline ?? 'none stated'}{item.flags.includes('assessment_link') ? ' · Assessment link: open it yourself; The Desk never opens it' : ''}</div>
+                {item.suspicious && <div className="failure" role="note">Possible scam or manipulation: it asks for {item.flags.filter((f) => f !== 'link' && f !== 'assessment_link').map((f) => f.replaceAll('_', ' ')).join(', ')}. Reported only; nothing was done.</div>}
+              </li>
+            ))}
+          </ul>
+        )
+      )}
     </section>
   );
 }
@@ -437,6 +522,8 @@ function App() {
         )}
 
         <Connections locked={snapshot?.locked ?? false} />
+
+        <Gmail locked={snapshot?.locked ?? false} />
 
         <Practice locked={snapshot?.locked ?? false} />
 

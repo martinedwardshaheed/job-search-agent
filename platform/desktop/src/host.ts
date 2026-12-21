@@ -4,6 +4,8 @@ import path from 'node:path';
 import {mkdirSync} from 'node:fs';
 import type {CommandType, Snapshot, JournalEvent,Provider,RuntimeAction,RuntimeSnapshot,PracticeAction,PracticeSnapshot} from './contracts';
 import {PracticeController,PRACTICE_MODES,type PracticeMode} from './practice';
+import {GmailConnector,MemoryVault,endpointsFrom,type Vault} from './gmail';
+import type {GmailAction,GmailSnapshot} from './contracts';
 export class Host {
  private locked=false;
  private runtimeChild:ChildProcess|null=null;
@@ -11,7 +13,8 @@ export class Host {
  private runtimeWorker=path.resolve(__dirname,'../../persistence/runtime_worker.py');
  private worker=path.resolve(__dirname,'../../persistence/journal.py');
  private practiceController:PracticeController|null=null;
- constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python'){
+ private gmailConnector:GmailConnector|null=null;
+ constructor(private databasePath:string,private pythonExe=process.env.DESK_PYTHON||'python',private gmailVault:Vault=new MemoryVault(),private openExternal:(url:string)=>Promise<void>=async()=>{throw Error('GMAIL_BROWSER_UNAVAILABLE')}){
   mkdirSync(path.dirname(databasePath),{recursive:true});this.call({op:'recover'});this.runtimeSync({op:'restore'});
  }
  /** The practice controller, created on first use. Its mode is a host startup option only. */
@@ -64,6 +67,23 @@ export class Host {
    child.stdin.end(JSON.stringify({op:action,provider,requestId:randomUUID()}));
   });
  }
+ /** Read-only Gmail. Client ID and (test-only, loopback) endpoints are host startup options. */
+ private gmailHost():GmailConnector{
+  if(!this.gmailConnector){
+   const endpoints=endpointsFrom(process.env.DESK_GOOGLE_ENDPOINTS);
+   const auth=endpoints.auth;
+   this.gmailConnector=new GmailConnector({clientId:process.env.DESK_GOOGLE_CLIENT_ID||null,clientSecret:process.env.DESK_GOOGLE_CLIENT_SECRET||null,endpoints,vault:this.gmailVault,
+    // Only Google's authorization page (or the loopback test page) is ever opened.
+    open:(url)=>{if(!url.startsWith(auth+'?'))throw Error('GMAIL_CONFIG_INVALID');return this.openExternal(url)}});
+  }
+  return this.gmailConnector;
+ }
+ gmail():GmailSnapshot{return this.gmailHost().snapshot()}
+ async gmailAction(action:GmailAction):Promise<GmailSnapshot>{
+  if(this.locked&&!['cancel','disconnect','revoke'].includes(action))throw Error('SESSION_LOCKED');
+  return this.gmailHost().act(action);
+ }
+ cancelGmail():void{this.gmailConnector?.cancel()}
  async practiceState():Promise<PracticeSnapshot>{return this.practiceHost().snapshot()}
  /** Named commands from the Desk window only. Approve carries the full fingerprint the person saw. */
  async practice(action:PracticeAction,revision:number,fingerprint?:string):Promise<PracticeSnapshot>{
